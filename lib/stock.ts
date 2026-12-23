@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { addDays, financialYear, isDay } from './dates'
 import type { Db } from './db'
 import {
-  batches, counters, customers, medicines, purchaseReturnItems, purchaseReturns, purchases,
+  batches, counters, customers, heldBills, medicines, purchaseOrders, purchaseReturnItems, purchaseReturns, purchases,
   saleItems, saleReturnItems, saleReturns, sales, shop, stockMovements, suppliers, users,
 } from './db/schema'
 import { pgCode, UserError } from './errors'
@@ -38,7 +38,7 @@ async function needShop(db: Db | Tx) {
 }
 
 /** Next number in a series that restarts each financial year, e.g. "AP/26-27/000001". */
-async function nextNumber(tx: Tx, series: string, today: string) {
+export async function nextNumber(tx: Tx, series: string, today: string) {
   const key = `${series}/${financialYear(today)}`
   const [row] = await tx.insert(counters).values({ name: key, value: 1 })
     .onConflictDoUpdate({ target: counters.name, set: { value: sql`${counters.value} + 1` } }).returning()
@@ -89,6 +89,8 @@ export async function saveMedicine(db: Db, raw: z.input<typeof medicineInput>, i
 
 export const purchaseInput = z.object({
   supplierId: z.number().int(),
+  /** The order this invoice answers, if there was one. */
+  orderId: z.number().int().nullish(),
   supplierInvoiceNo: text.min(1, 'Enter the supplier invoice number').max(50),
   invoiceDate: day,
   /** As printed on the supplier's bill. Compared with our own sum to catch typing mistakes. */
@@ -143,6 +145,11 @@ export async function receivePurchase(db: Db, ctx: Context, raw: z.input<typeof 
         supplierId: supplier.id, supplierInvoiceNo: input.supplierInvoiceNo.toUpperCase(), invoiceDate: input.invoiceDate,
         interState, taxable, tax, roundOff, total: input.printedTotal, createdBy: ctx.userId,
       }).returning()
+      if (input.orderId) {
+        const [order] = await tx.update(purchaseOrders).set({ status: 'received', purchaseId: purchase.id })
+          .where(and(eq(purchaseOrders.id, input.orderId), eq(purchaseOrders.status, 'open'), eq(purchaseOrders.supplierId, supplier.id))).returning()
+        if (!order) throw new UserError('That order is already received or cancelled, or is for a different supplier.')
+      }
       const created = await tx.insert(batches).values(priced.map((l) => {
         const medicine = byId.get(l.medicineId)
         if (!medicine) throw new UserError('Choose a medicine on every line.')
@@ -346,6 +353,7 @@ export async function recordSale(db: Db, ctx: Context, raw: z.input<typeof saleI
       }).returning()
       customerId = c.id
     }
+    await tx.delete(heldBills).where(eq(heldBills.id, input.requestId))
     for (const l of bill.lines) await move(tx, ctx, l.batch.id, 'sale', -l.quantity)
     // Numbered last, because it makes other sales queue until this one commits.
     const [sale] = await tx.insert(sales).values({
@@ -423,12 +431,21 @@ const contains = (q: string) => `%${q.replace(/[\\%_]/g, '\\$&')}%`
 export async function searchSellable(db: Db, query: string, today: string) {
   const q = query.trim().slice(0, 100)
   if (!q) return []
-  const taxed = (await needShop(db)).gstScheme === 'regular'
   const found = await db.select().from(medicines)
     .where(or(ilike(medicines.name, contains(q)), ilike(medicines.genericName, contains(q)), eq(medicines.barcode, q)))
     // Names that start with the text come first.
     .orderBy(desc(ilike(medicines.name, contains(q).slice(1))), asc(medicines.name)).limit(15)
+  return withBatches(db, found, today)
+}
+
+/** The same details for medicines already on a bill. */
+export async function sellableByIds(db: Db, ids: number[], today: string) {
+  return ids.length ? withBatches(db, await db.select().from(medicines).where(inArray(medicines.id, ids)), today) : []
+}
+
+async function withBatches(db: Db, found: (typeof medicines.$inferSelect)[], today: string) {
   if (found.length === 0) return []
+  const taxed = (await needShop(db)).gstScheme === 'regular'
   const stock = await db.select().from(batches).where(and(
     inArray(batches.medicineId, found.map((m) => m.id)), gt(batches.quantity, 0), gte(batches.expiryDate, today),
   ))

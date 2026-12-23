@@ -6,6 +6,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { addSupplier, customerDues, recordPayment, saveShop, supplierDues } from '@/lib/accounts'
 import { addUser, setActive, setPassword, signIn, userForToken } from '@/lib/auth'
 import { connect } from '@/lib/db'
+import { discardBill, holdBill, listHeldBills, openHeldBill } from '@/lib/held'
+import { cancelOrder, createOrder, getOrder, suggestOrder } from '@/lib/orders'
 import { batches, purchases, sales } from '@/lib/db/schema'
 import { getReport, REPORTS, type ReportName } from '@/lib/reports'
 import {
@@ -26,7 +28,7 @@ const setShop = (o = {}) => saveShop(db, { name: 'Shop', address: 'Kozhikode', g
 
 beforeAll(() => migrate(db, { migrationsFolder: 'drizzle' }))
 beforeEach(async () => {
-  await db.execute(sql`truncate users, shop, medicines, suppliers, customers, purchases, batches, sales, sale_items, sale_returns, sale_return_items,
+  await db.execute(sql`truncate held_bills, purchase_orders, purchase_order_items, users, shop, medicines, suppliers, customers, purchases, batches, sales, sale_items, sale_returns, sale_return_items,
     purchase_returns, purchase_return_items, payments, stock_movements, counters restart identity cascade`)
   await db.execute(sql`insert into users (username, name, password_hash, role) values ('t', 'Tester', '00:00', 'owner')`)
   await setShop()
@@ -268,4 +270,88 @@ describe('sign in', () => {
     const r = await Promise.allSettled([go('one'), go('two')])
     expect(r.map((x) => x.status).sort()).toEqual(['fulfilled', 'rejected'])
   })
+})
+
+describe('held bills', () => {
+  const nobody = { customerPhone: '', customerName: '', customerAddress: '', customerGstin: '', doctorName: '', doctorAddress: '' }
+  const hold = (id: string, medicineId: number, quantity = '10', people = nobody) =>
+    holdBill(db, ctx, { id, discount: '', paymentMethod: 'cash', people, lines: [{ medicineId, quantity }] })
+
+  it('keeps a bill as typed until it is charged, without touching stock', async () => {
+    const m = await medicine()
+    await receive([{ medicineId: m.id }])
+    const [a, b] = [randomUUID(), randomUUID()]
+    await hold(a, m.id, '')
+    await hold(a, m.id)
+    await hold(b, m.id, '1', { ...nobody, customerName: 'Asha' })
+    expect((await listHeldBills(db)).map((h) => h.label)).toEqual(['Test', 'Asha'])
+    expect((await openHeldBill(db, a)).lines).toEqual([{ medicineId: m.id, quantity: '10' }])
+    expect(await stockLeft()).toEqual([10])
+    await sell([{ medicineId: m.id, quantity: 10 }], 2100, { requestId: a })
+    await expect(openHeldBill(db, a)).rejects.toThrow('no longer held')
+    await expect(hold(a, m.id)).rejects.toThrow('already saved as AP/29-30/000001')
+    await discardBill(db, b)
+    expect(await listHeldBills(db)).toEqual([])
+  })
+  it('stays held when charging it fails', async () => {
+    const m = await medicine()
+    const id = randomUUID()
+    await hold(id, m.id)
+    await expect(sell([{ medicineId: m.id, quantity: 10 }], 2100, { requestId: id })).rejects.toThrow('Only 0')
+    expect(await listHeldBills(db)).toHaveLength(1)
+  })
+})
+
+describe('purchase orders', () => {
+  it('suggests from sales, stock, reorder level and what is already coming', async () => {
+    const [a, b, c, fresh] = [await medicine({ name: 'A' }), await medicine({ name: 'B', reorderLevel: 100 }), await medicine({ name: 'C', reorderLevel: 50 }), await medicine({ name: 'New', reorderLevel: 5 })]
+    await receive([{ medicineId: a.id, packs: 7 }, { medicineId: b.id, packs: 10 }])
+    await receive([{ medicineId: c.id }], undefined, { supplierId: 2 })
+    const sale = await sell([{ medicineId: a.id, quantity: 70 }], 14700) // 70 units over the 7-day minimum is 10 a day
+    const ask = async (days: number) => (await suggestOrder(db, 1, days, NOW)).map((s) => [s.name, s.packs])
+    expect(await ask(15)).toEqual([['A', 15], ['B', 1], ['New', 1]]) // C comes from the other supplier
+    const order = await createOrder(db, ctx, { supplierId: 1, items: [{ medicineId: a.id, packs: 14 }, { medicineId: b.id, packs: 1 }] })
+    expect(order.orderNo).toBe('ORDER/29-30/000001')
+    expect(await ask(15)).toEqual([['A', 1], ['New', 1]])
+    await cancelOrder(db, order.id)
+    await expect(cancelOrder(db, order.id)).rejects.toThrow('Only an open order')
+    await returnSale(db, ctx, { saleId: sale.id, refundMethod: 'cash', resellable: true, items: [{ saleItemId: 1, quantity: 70 }] })
+    expect(await ask(15)).toEqual([['B', 1], ['New', 1]])
+  })
+  it('is closed once by the invoice it arrives on', async () => {
+    const m = await medicine()
+    const { id: orderId } = await createOrder(db, ctx, { supplierId: 1, items: [{ medicineId: m.id, packs: 5 }] })
+    const lines = [{ medicineId: m.id, packs: 3 }]
+    await expect(receive(lines, undefined, { supplierId: 2, orderId })).rejects.toThrow('different supplier')
+    expect(await stockLeft()).toEqual([])
+    const results = await Promise.allSettled([receive(lines, undefined, { orderId }), receive(lines, undefined, { orderId })])
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected'])
+    expect(await stockLeft()).toEqual([30])
+    const o = (await getOrder(db, orderId))!
+    expect([o.order.status, o.items[0].packs, o.items[0].arrived]).toEqual(['received', 5, 3])
+    await expect(cancelOrder(db, orderId)).rejects.toThrow('Only an open order')
+    await expect(createOrder(db, ctx, { supplierId: 1, items: [{ medicineId: m.id, packs: 1 }, { medicineId: m.id, packs: 1 }] })).rejects.toThrow('twice')
+    await expect(createOrder(db, ctx, { supplierId: 99, items: [{ medicineId: m.id, packs: 1 }] })).rejects.toThrow('Choose a supplier')
+  })
+})
+
+it('sorts slow stock by how long it has gone unsold', async () => {
+  const on = (day: string) => ({ ...ctx, today: day })
+  const row = { hsn: '3004', taxBps: 500 as const, schedule: 'none' as const, unitsPerPack: 10, expiryDate: '2031-01-31', units: 100, packCost: 1000, packMrp: 2000, packPrice: 2000 }
+  const names = ['Never sold', 'Sold 60 days ago', 'Sold 59 days ago', 'Slow seller', 'Quick seller', 'Returned']
+  await importOpeningStock(db, on('2029-01-01'), names.map((name) => ({ ...row, name, batchNo: 'O' })))
+  await importOpeningStock(db, on('2029-05-17'), [{ ...row, name: 'Here 29 days', batchNo: 'N' }])
+  await importOpeningStock(db, on('2029-01-01'), [{ ...row, name: 'Expired', batchNo: 'E', expiryDate: '2029-05-31' }])
+  const idOf = async (name: string) => (await searchSellable(db, name, '2029-01-01'))[0].id
+  const sellOn = async (day: string, name: string, quantity: number) =>
+    recordSale(db, on(day), { requestId: randomUUID(), paymentMethod: 'cash', discount: 0, expectedTotal: quantity * 200, items: [{ medicineId: await idOf(name), quantity }] })
+  await sellOn('2029-04-16', 'Sold 60', 1)
+  await sellOn('2029-04-17', 'Sold 59', 1)
+  await sellOn('2029-06-10', 'Slow', 5)
+  await sellOn('2029-06-10', 'Quick', 60)
+  const back = await sellOn('2029-06-10', 'Returned', 2)
+  await returnSale(db, ctx, { saleId: back.id, refundMethod: 'cash', resellable: true, items: [{ saleItemId: (await getSale(db, back.id))!.items[0].item.id, quantity: 2 }] })
+  const tables = await report('slow')
+  expect(tables.map((t) => t.rows.map((r) => r[0]))).toEqual([['Never sold', 'Returned'], ['Sold 60 days ago'], ['Sold 59 days ago'], ['Slow seller']])
+  expect(tables[3].rows[0]).toEqual(['Slow seller', null, '2031-01-31', 5, 95, 9500])
 })

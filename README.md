@@ -8,12 +8,13 @@ Billing, purchases, stock, GST and accounts for a retail pharmacy in Kerala.
 
 | Area | Included |
 | --- | --- |
-| Billing | Keyboard or barcode, loose tablets, soonest expiry sold first, discount, cash/UPI/card/credit, printable GST bill |
+| Billing | Keyboard or barcode, loose tablets, soonest expiry sold first, discount, cash/UPI/card/credit, printable GST bill. Hold a bill (F9) to serve someone else |
 | Returns | Customer returns with credit notes, supplier returns with debit notes |
+| Orders | Suggested from recent sales, stock and reorder level; printable; become the purchase entry when goods arrive |
 | Purchases | Free packs, trade discount, CGST/SGST or IGST, check against the printed total |
 | Stock | By batch and expiry, reorder list, write-offs, count corrections, history of every change |
 | Accounts | What customers owe, what you owe suppliers, payments |
-| Reports | Day book, sales, purchases, profit, GST summary, GSTR-1 details, H1/X register, stock value, expiry. All download for Excel |
+| Reports | Day book, sales, purchases, profit, GST summary, GSTR-1 details, H1/X register, stock value, slow-moving stock, expiry. All download for Excel |
 | Logins | Owner (everything), pharmacist (no profit, GST returns or settings), cashier (bills only) |
 
 ## Install
@@ -48,6 +49,22 @@ Open http://localhost:3000. The first visit asks for the owner's login and shop 
 
 To try it with made-up data, run `npm run db:seed` before that first visit and sign in as `owner` with `sample-password`. To clear the trial data afterwards, `docker compose down -v` **deletes the whole database**; then repeat from `docker compose up -d`.
 
+## After downloading a newer version
+
+Take a backup first (`npm run backup`), stop the app, then run each of these and start it again:
+
+```bash
+npm install
+```
+
+```bash
+npm run db:migrate
+```
+
+```bash
+npm run build
+```
+
 ## Back up every day
 
 ```bash
@@ -67,6 +84,10 @@ Settings has a stock import. It takes a CSV with one row per batch, and tells yo
 - Bills are rounded to the nearest rupee.
 - An expiry of 06/27 means the medicine can be sold until 30 June 2027.
 - Bill numbers restart each April, for example `AP/26-27/000001`. Saved bills cannot be edited; use a return.
+- A held bill does not reserve stock, and stays held until it is charged or discarded.
+- Order suggestions use average sales over the last 30 days, less stock in date and packs already on order.
+- An order closes when its invoice is entered. Anything short is suggested again next time.
+- Slow-moving stock needs 30 days of history here before it shows anything.
 - Profit is sales less returns, GST and stock cost. It leaves out rent, salaries and other costs.
 
 ## Not included yet
@@ -74,7 +95,7 @@ Settings has a stock import. It takes a CSV with one row per batch, and tells yo
 - Use from more than one computer. The app only answers on the computer it runs on. Opening it to a network needs HTTPS first.
 - Filing GST returns, e-invoices or e-way bills. The reports give figures to enter or check.
 - Sales to other states, returns against purchases from before this software when their GST matters, and opening balances for customers.
-- Ordering from suppliers, SMS or WhatsApp bills, and thermal-printer layouts.
+- Sending orders to suppliers electronically, loading their bills from a file, full accounts (expenses, balance sheet), SMS or WhatsApp bills, and thermal-printer layouts.
 
 ## For developers
 

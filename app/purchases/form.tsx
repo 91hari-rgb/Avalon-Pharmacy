@@ -28,11 +28,14 @@ function read(l: Line, medicines: Medicine[]) {
   }
 }
 
-export function PurchaseForm({ medicines, suppliers, shopGstin, today }: {
-  medicines: Medicine[]; suppliers: { id: number; name: string; gstin: string | null }[]; shopGstin: string | null; today: string
+export interface FromOrder { id: number; orderNo: string; supplierId: number; lines: { medicine: string; packs: number; taxBps: number }[] }
+
+export function PurchaseForm({ medicines, suppliers, shopGstin, today, order }: {
+  medicines: Medicine[]; suppliers: { id: number; name: string; gstin: string | null }[]; shopGstin: string | null; today: string; order?: FromOrder
 }) {
-  const [head, setHead] = useState({ supplierId: '', supplierInvoiceNo: '', invoiceDate: today, printedTotal: '' })
-  const [lines, setLines] = useState<Line[]>(() => [blank()])
+  const [head, setHead] = useState({ supplierId: order ? String(order.supplierId) : '', supplierInvoiceNo: '', invoiceDate: today, printedTotal: '' })
+  const [lines, setLines] = useState<Line[]>(() => order?.lines.map((l) => ({ ...blank(), medicine: l.medicine, packs: String(l.packs), taxBps: String(l.taxBps) })) ?? [blank()])
+  const [from, setFrom] = useState(order)
   const [message, setMessage] = useState<{ ok: boolean; text: string }>()
   const [pending, start] = useTransition()
 
@@ -54,9 +57,10 @@ export function PurchaseForm({ medicines, suppliers, shopGstin, today }: {
     const printedTotal = parseMoney(head.printedTotal)
     if (printedTotal === null) return fail('Enter the total printed on the invoice.')
     start(async () => {
-      const r = await receivePurchaseAction({ ...head, supplierId: Number(head.supplierId), printedTotal, lines: read_ as Exclude<ReturnType<typeof read>, string>[] })
+      const r = await receivePurchaseAction({ ...head, supplierId: Number(head.supplierId), orderId: from?.id, printedTotal, lines: read_ as Exclude<ReturnType<typeof read>, string>[] })
       if (r.ok) {
         setLines([blank()])
+        setFrom(undefined)
         setHead((h) => ({ ...h, supplierInvoiceNo: '', printedTotal: '' }))
       }
       setMessage(r.ok ? { ok: true, text: r.data } : { ok: false, text: r.message })
@@ -69,6 +73,7 @@ export function PurchaseForm({ medicines, suppliers, shopGstin, today }: {
   return (
     <form className="card" onSubmit={submit}>
       <h2>Enter a supplier invoice</h2>
+      {from && <p>Filled in from order {from.orderNo}. Change the packs to what actually arrived, and remove anything that did not come. Saving closes the order.</p>}
       <datalist id="medicines">{medicines.map((m) => <option key={m.id} value={m.name} />)}</datalist>
       <div className="row">
         <label>Supplier

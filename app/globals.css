@@ -50,6 +50,8 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .results li { display: grid; grid-template-columns: 1fr auto auto; gap: 18px; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
 .results li[aria-selected='true'] { background: var(--tint); }
 .results li[aria-disabled='true'] { color: var(--muted); cursor: default; }
+.held { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; }
+.held li { display: flex; gap: 6px; }
 .checkout { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 16px; }
 .total { font-size: 32px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
 .report-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }

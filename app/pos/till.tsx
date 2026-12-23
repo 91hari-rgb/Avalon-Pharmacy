@@ -8,7 +8,7 @@ import { showRate } from '@/lib/gst'
 import { parseMoney, showMoney } from '@/lib/money'
 import { allocate, priceSale } from '@/lib/sale-math'
 import type { SellableMedicine } from '@/lib/stock'
-import { customerAction, recordSaleAction, searchAction } from '../actions'
+import { customerAction, discardHeldAction, holdAction, openHeldAction, recordSaleAction, refreshAction, searchAction } from '../actions'
 
 interface Line { medicine: SellableMedicine; quantity: string }
 const inDate = (m: SellableMedicine) => m.batches.reduce((a, b) => a + b.quantity, 0)
@@ -39,7 +39,9 @@ function inPacks(quantity: number, perPack: number) {
 
 const NO_PEOPLE = { customerPhone: '', customerName: '', customerAddress: '', customerGstin: '', doctorName: '', doctorAddress: '' }
 
-export function Till({ today }: { today: string }) {
+export interface HeldSummary { id: string; label: string; detail: string }
+
+export function Till({ today, held }: { today: string; held: HeldSummary[] }) {
   const router = useRouter()
   const search = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
@@ -51,6 +53,8 @@ export function Till({ today }: { today: string }) {
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'upi' | 'card' | 'credit'>('cash')
   const [error, setError] = useState('')
   const [pending, start] = useTransition()
+  /** The held bill now on screen. It stays saved until it is charged, so closing the browser does not lose it. */
+  const [opened, setOpened] = useState('')
   // Same id for every retry of this bill, so it can only be charged once.
   const requestId = useRef('')
   const justAdded = useRef<number | null>(null)
@@ -122,7 +126,7 @@ export function Till({ today }: { today: string }) {
         if (r.ok) return router.push(`/sales/${r.data}`)
         setError(r.message)
         // Reload stock and prices so the bill shows what is available now.
-        const fresh = await Promise.all(lines.map(async (l) => (await searchAction(l.medicine.name)).find((m) => m.id === l.medicine.id) ?? l.medicine))
+        const fresh = await refreshAction(lines.map((l) => l.medicine.id))
         setLines((ls) => ls.map((l) => ({ ...l, medicine: fresh.find((m) => m.id === l.medicine.id) ?? l.medicine })))
       } catch {
         setError('Could not reach the server. It is safe to try again: this bill is only charged once.')
@@ -130,18 +134,76 @@ export function Till({ today }: { today: string }) {
     })
   }, [ready, bill, lines, people, paymentMethod, router])
 
+  /** Puts the current bill aside. Returns false if that failed, so nothing typed is lost. */
+  const hold = useCallback(async () => {
+    if (!lines.length) return true
+    requestId.current ||= crypto.randomUUID()
+    const r = await holdAction({
+      id: requestId.current, discount, people, paymentMethod, lines: lines.map((l) => ({ medicineId: l.medicine.id, quantity: l.quantity })),
+    })
+    if (!r.ok) {
+      setError(r.message)
+      return false
+    }
+    requestId.current = ''
+    setOpened('')
+    setLines([])
+    setDiscount('')
+    setPeople(NO_PEOPLE)
+    setPaymentMethod('cash')
+    setError('')
+    search.current?.focus()
+    return true
+  }, [lines, discount, people, paymentMethod])
+
+  const attempt = useCallback((work: () => Promise<unknown>) => {
+    if (!pending) start(async () => { try { await work() } catch { setError('Could not reach the server. Try again.') } })
+  }, [pending])
+
+  const openHeld = (id: string) => attempt(async () => {
+    if (!(await hold())) return
+    const r = await openHeldAction(id)
+    if (!r.ok) return setError(r.message)
+    const { contents: c, medicines } = r.data
+    requestId.current = id
+    setOpened(id)
+    setLines(c.lines.flatMap((l) => {
+      const medicine = medicines.find((m) => m.id === l.medicineId)
+      return medicine ? [{ medicine, quantity: l.quantity }] : []
+    }))
+    setDiscount(c.discount)
+    setPeople(c.people)
+    setPaymentMethod(c.paymentMethod)
+  })
+
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); charge() } }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); charge() }
+      if (e.key === 'F9') { e.preventDefault(); if (!e.repeat) attempt(hold) }
+    }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [charge])
+  }, [charge, attempt, hold])
 
   const person = (name: keyof typeof NO_PEOPLE, label: string, extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
     <label>{label}<input value={people[name]} onChange={(e) => setPeople({ ...people, [name]: e.target.value })} {...extra} /></label>
   )
 
+  const waiting = held.filter((h) => h.id !== opened)
   return (
     <>
+      {waiting.length > 0 && (
+        <section className="card" aria-label="Held bills">
+          <h2>Held bills</h2>
+          <ul className="held">{waiting.map((h) => (
+            <li key={h.id}>
+              <button className="plain" disabled={pending} onClick={() => openHeld(h.id)}><strong>{h.label}</strong> {h.detail}</button>
+              <button className="plain" disabled={pending} aria-label={`Discard held bill for ${h.label}`}
+                onClick={() => confirm(`Discard the held bill for ${h.label}?`) && attempt(async () => { const r = await discardHeldAction(h.id); if (!r.ok) setError(r.message) })}>Discard</button>
+            </li>
+          ))}</ul>
+        </section>
+      )}
       <section className="card">
         <label>Medicine name or barcode
           <input ref={search} autoFocus role="combobox" aria-expanded={!!results?.length} aria-controls="results" aria-activedescendant={results?.length ? `result-${selected}` : undefined}
@@ -163,7 +225,7 @@ export function Till({ today }: { today: string }) {
       </section>
 
       {lines.length === 0 ? (
-        <p className="muted">Type a name, pick with the arrow keys and press Enter. Enter the number of tablets, then Enter again for the next medicine. Ctrl + Enter saves the bill.</p>
+        <p className="muted">Type a name, pick with the arrow keys and press Enter. Enter the number of tablets, then Enter again for the next medicine. Ctrl + Enter saves the bill. F9 holds it so you can serve someone else.</p>
       ) : (
         <>
           <section className="card">
@@ -226,7 +288,10 @@ export function Till({ today }: { today: string }) {
               {problem && <p className="bad" role="alert">{problem}</p>}
               {bill && missing.length > 0 && <p className="warn">Still needed: {missing.join(', ')}.</p>}
             </div>
-            <button disabled={!ready} onClick={charge}>{pending ? 'Saving…' : 'Save bill (Ctrl + Enter)'}</button>
+            <div className="row">
+              <button className="plain" disabled={pending} onClick={() => attempt(hold)}>Hold bill (F9)</button>
+              <button disabled={!ready} onClick={charge}>{pending ? 'Saving…' : 'Save bill (Ctrl + Enter)'}</button>
+            </div>
           </section>
         </>
       )}

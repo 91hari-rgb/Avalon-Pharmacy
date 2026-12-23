@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
+import type { HeldContents } from '../held'
 import {
-  bigint, boolean, check, date, index, integer, pgEnum, pgTable, text, timestamp, unique, uuid, type AnyPgColumn,
+  bigint, boolean, check, date, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uuid, type AnyPgColumn,
 } from 'drizzle-orm/pg-core'
 
 // Conventions:
@@ -116,6 +117,33 @@ export const purchases = pgTable('purchases', {
   check('purchases_total_consistent', sql`${t.total} = ${t.taxable} + ${t.tax} + ${t.roundOff}`),
 ])
 
+export const orderStatus = pgEnum('order_status', ['open', 'received', 'cancelled'])
+
+/** What we asked a supplier for. Stock only changes when the supplier's invoice is entered. */
+export const purchaseOrders = pgTable('purchase_orders', {
+  id: id(),
+  orderNo: text('order_no').notNull().unique(),
+  supplierId: integer('supplier_id').notNull().references(() => suppliers.id),
+  orderedOn: date('ordered_on').notNull(),
+  status: orderStatus('status').notNull().default('open'),
+  /** The invoice this order arrived on. */
+  purchaseId: integer('purchase_id').unique().references(() => purchases.id),
+  createdBy: createdBy(),
+  createdAt: createdAt(),
+}, (t) => [
+  check('purchase_orders_received_has_purchase', sql`(${t.status} = 'received') = (${t.purchaseId} is not null)`),
+])
+
+export const purchaseOrderItems = pgTable('purchase_order_items', {
+  id: id(),
+  orderId: integer('order_id').notNull().references(() => purchaseOrders.id),
+  medicineId: integer('medicine_id').notNull().references(() => medicines.id),
+  packs: integer('packs').notNull(),
+}, (t) => [
+  unique('purchase_order_items_once').on(t.orderId, t.medicineId),
+  check('purchase_order_items_packs', sql`${t.packs} > 0`),
+])
+
 /** One row per delivered line, so cost and supplier stay traceable for each sale. */
 export const batches = pgTable('batches', {
   id: id(),
@@ -175,6 +203,14 @@ export const sales = pgTable('sales', {
   check('sales_total_consistent', sql`${t.total} = ${t.subtotal} - ${t.discount} + ${t.roundOff} and ${t.total} >= 0`),
   check('sales_credit_has_customer', sql`${t.paymentMethod} <> 'credit' or ${t.customerId} is not null`),
 ])
+
+/** A bill put aside to serve someone else. Its id becomes the sale's request id, so it can only be charged once. */
+export const heldBills = pgTable('held_bills', {
+  id: uuid('id').primaryKey(),
+  contents: jsonb('contents').$type<HeldContents>().notNull(),
+  createdBy: createdBy(),
+  createdAt: createdAt(),
+})
 
 export const saleItems = pgTable('sale_items', {
   id: id(),

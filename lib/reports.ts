@@ -241,6 +241,43 @@ export const REPORTS = {
       )),
     })],
   },
+  slow: {
+    title: 'Slow-moving stock', role: 'pharmacist', dated: false,
+    about: 'In-date stock that is not selling, so you can return it before it expires. New stock is left out until it has been here 30 days.',
+    run: async (db, p) => {
+      const { rows } = await db.execute<Record<'name' | 'rack' | 'last' | 'expiry', string | null> & Record<'units' | 'value' | 'idle' | 'sold' | 'on_sale', string>>(sql`
+        with arrived as (select batch_id, min(moved_on) as day from stock_movements where type in ('opening', 'purchase') group by batch_id),
+        stock as (
+          select b.medicine_id, sum(b.quantity) as units, sum(round(b.cost::numeric * b.quantity / b.received_quantity)) as value,
+            min(b.expiry_date) as expiry, min(a.day) as since
+          from batches b join arrived a on a.batch_id = b.id where b.quantity > 0 and b.expiry_date >= ${p.today} group by b.medicine_id),
+        first as (select b.medicine_id, min(a.day) as day from batches b join arrived a on a.batch_id = b.id group by b.medicine_id),
+        kept as (
+          select b.medicine_id, s.sold_on, i.quantity - coalesce((select sum(r.quantity) from sale_return_items r where r.sale_item_id = i.id), 0) as units
+          from sale_items i join sales s on s.id = i.sale_id join batches b on b.id = i.batch_id where s.sold_on <= ${p.today}),
+        sold as (
+          select medicine_id, max(sold_on) as last, coalesce(sum(units) filter (where sold_on > ${p.today}::date - 90), 0) as recent
+          from kept where units > 0 group by medicine_id)
+        select m.name, m.rack, d.last::text, t.expiry::text, t.units, t.value, ${p.today}::date - greatest(d.last, t.since) as idle,
+          coalesce(d.recent, 0) as sold, least(90, ${p.today}::date - f.day) as on_sale
+        from stock t join first f using (medicine_id) join medicines m on m.id = t.medicine_id left join sold d using (medicine_id)
+        order by t.value desc, m.name`)
+      const all = rows.map((r) => ({ ...r, units: Number(r.units), value: Number(r.value), idle: Number(r.idle), sold: Number(r.sold), onSale: Number(r.on_sale) }))
+      const idle = (title: string, from: number, to = Infinity) => withTotal({
+        title, columns: [['Medicine', 'text'], ['Rack', 'text'], ['Last sold', 'day'], ['Nearest expiry', 'expiry'], ['Units', 'number'], ['Value at cost', 'money']],
+        rows: all.filter((r) => r.idle >= from && r.idle < to).map((r) => [r.name, r.rack, r.last, r.expiry, r.units, r.value]),
+      })
+      return [
+        idle('Not sold for 90 days or more', 90), idle('Not sold for 60 to 89 days', 60, 90), idle('Not sold for 30 to 59 days', 30, 60),
+        withTotal({
+          title: 'Selling, but with more than 6 months of stock',
+          columns: [['Medicine', 'text'], ['Rack', 'text'], ['Nearest expiry', 'expiry'], ['Units sold, last 90 days', 'number'], ['Units', 'number'], ['Value at cost', 'money']],
+          rows: all.filter((r) => r.idle < 30 && r.onSale >= 30 && r.sold > 0 && (r.units * r.onSale) / r.sold > 183)
+            .map((r) => [r.name, r.rack, r.expiry, r.sold, r.units, r.value]),
+        }),
+      ]
+    },
+  },
   reorder: {
     title: 'Reorder list', role: 'pharmacist', dated: false, about: 'Medicines at or below their reorder level.',
     run: async (db, p) => [{

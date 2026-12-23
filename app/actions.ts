@@ -10,11 +10,13 @@ import { showMoney, parseMoney } from '@/lib/money'
 import { today } from '@/lib/dates'
 import { getDb } from '@/lib/db'
 import { UserError } from '@/lib/errors'
+import { discardBill, holdBill, openHeldBill, type heldInput } from '@/lib/held'
 import { parseImport } from '@/lib/import'
+import { cancelOrder, createOrder, type orderInput } from '@/lib/orders'
 import { COOKIE, currentUser } from '@/lib/session'
 import {
-  adjustStock, importOpeningStock, receivePurchase, recordSale, returnSale, returnToSupplier, saveMedicine, searchSellable,
-  type adjustmentInput, type Context, type purchaseInput, type purchaseReturnInput, type saleInput, type saleReturnInput,
+  adjustStock, importOpeningStock, receivePurchase, recordSale, returnSale, returnToSupplier, saveMedicine, searchSellable, sellableByIds,
+  type adjustmentInput, type Context, type purchaseInput, type purchaseReturnInput, type saleInput, type saleReturnInput, type SellableMedicine,
 } from '@/lib/stock'
 
 export type Result<T = string> = { ok: true; data: T } | { ok: false; message: string }
@@ -134,6 +136,12 @@ export async function addSupplierAction(f: FormData) {
 export async function receivePurchaseAction(input: z.input<typeof purchaseInput>) {
   return as('pharmacist', async (ctx) => { const p = await receivePurchase(getDb(), ctx, input); return `Invoice ${p.supplierInvoiceNo} saved and stock added.` })
 }
+export async function createOrderAction(input: z.input<typeof orderInput>) {
+  return as('pharmacist', async (ctx) => (await createOrder(getDb(), ctx, input)).id)
+}
+export async function cancelOrderAction(f: FormData) {
+  return as('pharmacist', async () => { await cancelOrder(getDb(), Number(field(f, 'id'))); return 'Order cancelled.' })
+}
 export async function returnToSupplierAction(input: z.input<typeof purchaseReturnInput>) {
   return as('pharmacist', async (ctx) => { const n = await returnToSupplier(getDb(), ctx, input); return `Debit note ${n.debitNoteNo} made for ${showMoney(n.total)}.` })
 }
@@ -143,11 +151,29 @@ export async function adjustStockAction(input: z.input<typeof adjustmentInput>) 
 
 // ---------- Selling ----------
 
+// The till does not need cost prices, so they never reach a cashier's browser.
+const withoutCost = (found: SellableMedicine[]) => found.map((m) => ({ ...m, batches: m.batches.map((b) => ({ ...b, cost: 0, taxable: 0, tax: 0 })) }))
+
 export async function searchAction(query: string) {
   await need('cashier')
-  const found = await searchSellable(getDb(), String(query), today())
-  // The till does not need cost prices, so they never reach a cashier's browser.
-  return found.map((m) => ({ ...m, batches: m.batches.map((b) => ({ ...b, cost: 0, taxable: 0, tax: 0 })) }))
+  return withoutCost(await searchSellable(getDb(), String(query), today()))
+}
+/** Current stock and prices for the medicines on a bill. */
+export async function refreshAction(ids: number[]) {
+  await need('cashier')
+  return withoutCost(await sellableByIds(getDb(), ids.map(Number), today()))
+}
+export async function holdAction(input: z.input<typeof heldInput>) {
+  return as('cashier', async (ctx) => { await holdBill(getDb(), ctx, input); return 'Bill held.' })
+}
+export async function openHeldAction(id: string) {
+  return as('cashier', async () => {
+    const contents = await openHeldBill(getDb(), String(id))
+    return { contents, medicines: withoutCost(await sellableByIds(getDb(), contents.lines.map((l) => l.medicineId), today())) }
+  })
+}
+export async function discardHeldAction(id: string) {
+  return as('cashier', async () => { await discardBill(getDb(), String(id)); return 'Held bill discarded.' })
 }
 export async function customerAction(phone: string) {
   await need('cashier')
