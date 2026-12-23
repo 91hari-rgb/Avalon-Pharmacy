@@ -1,6 +1,8 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
+import { DotBill } from '@/components/dot-bill'
 import { allowed } from '@/lib/auth'
+import { isDotPaper } from '@/lib/bill-text'
 import { showDay, showExpiry } from '@/lib/dates'
 import { getDb } from '@/lib/db'
 import { showRate } from '@/lib/gst'
@@ -25,12 +27,35 @@ export default async function Bill({ params }: { params: Promise<{ id: string }>
     const tax = at.reduce((a, i) => a + i.tax, 0)
     return { rate: r, taxable: at.reduce((a, i) => a + i.net, 0) - tax, tax }
   })
+  const dot = isDotPaper(shop.billPaper) ? shop.billPaper : null
+  const paidBy = sale.paymentMethod === 'credit' ? 'Credit bill' : `Paid by ${sale.paymentMethod === 'upi' ? 'UPI' : sale.paymentMethod}`
+  const declaration = shop.gstScheme === 'composition' ? 'Composition taxable person, not eligible to collect tax on supplies.' : undefined
+  const people = [
+    sale.customerName && `Name: ${[sale.customerName, sale.customerAddress, sale.customerGstin && `GSTIN ${sale.customerGstin}`].filter(Boolean).join(', ')}`,
+    sale.doctorName && `Prescribed by: ${[sale.doctorName, sale.doctorAddress].filter(Boolean).join(', ')}`,
+  ].filter((p) => !!p) as string[]
   return (
     <>
+      {dot && <DotBill paper={dot} bill={{
+        shop: {
+          name: shop.name, address: [shop.address, shop.phone && `Ph. ${shop.phone}`].filter(Boolean).join(', '),
+          ids: [shop.gstin && `GSTIN ${shop.gstin}`, shop.drugLicence && `D.L. No. ${shop.drugLicence}`].filter(Boolean).join('  '),
+        },
+        title, invoiceNo: sale.invoiceNo, date: showDay(sale.soldOn), paidBy, note: declaration, people,
+        items: items.map(({ item, batch, medicine }) => ({
+          name: item.schedule === 'none' ? medicine.name : `${medicine.name} (${item.schedule})`, manufacturer: medicine.manufacturer ?? '', hsn: item.hsn,
+          batch: batch.batchNo, expiry: showExpiry(batch.expiryDate), mrp: batch.packMrp, units: item.quantity, gst: taxed ? showRate(item.taxBps) : '', amount: item.gross,
+        })),
+        totals: [
+          ['Total', sale.subtotal], ...(sale.discount ? [['Discount', -sale.discount] as [string, number]] : []),
+          ...(sale.roundOff ? [['Round off', sale.roundOff] as [string, number]] : []), ['TO PAY Rs.', sale.total],
+        ],
+        gst: rates.map((r) => ({ rate: showRate(r.rate), taxable: r.taxable, tax: r.tax })), billedBy: by,
+      }} />}
       <div className="row no-print" style={{ marginBottom: 14 }}>
         <PrintButton /><Link className="button plain" href="/pos">New bill</Link>
       </div>
-      <section className="card bill">
+      <section className={`card bill ${dot ? 'no-print' : ''}`}>
         <div className="bill-head">
           <div>
             <h1 style={{ margin: 0 }}>{shop.name}</h1>
@@ -41,16 +66,11 @@ export default async function Bill({ params }: { params: Promise<{ id: string }>
           <div>
             <strong>{title}</strong><br />
             {sale.invoiceNo}<br />{showDay(sale.soldOn)}<br />
-            {sale.paymentMethod === 'credit' ? 'Credit bill' : `Paid by ${sale.paymentMethod === 'upi' ? 'UPI' : sale.paymentMethod}`}
+            {paidBy}
           </div>
         </div>
-        {shop.gstScheme === 'composition' && <p>Composition taxable person, not eligible to collect tax on supplies.</p>}
-        {(sale.customerName || sale.doctorName) && (
-          <p>
-            {sale.customerName && <>Name: {sale.customerName}{sale.customerAddress && `, ${sale.customerAddress}`}{sale.customerGstin && `, GSTIN ${sale.customerGstin}`}<br /></>}
-            {sale.doctorName && <>Prescribed by: {sale.doctorName}{sale.doctorAddress && `, ${sale.doctorAddress}`}</>}
-          </p>
-        )}
+        {declaration && <p>{declaration}</p>}
+        {people.map((p) => <p key={p}>{p}</p>)}
         <table>
           <thead><tr><th>Medicine</th><th>Mfr.</th><th>HSN</th><th>Batch</th><th>Expiry</th><th className="num">MRP/pack</th><th className="num">Units</th>{taxed && <th className="num">GST</th>}<th className="num">Amount</th></tr></thead>
           <tbody>{items.map(({ item, batch, medicine }) => (

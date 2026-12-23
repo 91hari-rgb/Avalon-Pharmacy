@@ -65,6 +65,16 @@ npm run db:migrate
 npm run build
 ```
 
+## Printing bills
+
+Bills are laid out for a dot matrix printer on continuous paper 12 inches wide and 6 inches high. Settings has other sizes. Set the printer up once in Windows:
+
+1. In the printer's preferences, choose paper 12 × 6 inches. If it is not listed, add it under Print server properties, Forms.
+2. Line the perforation up with the print head, then print a test bill.
+3. In the browser's print window, choose that printer and paper, set Margins to None (or Default), Scale to 100, and turn Headers and footers off.
+
+Check that the last carbon copy is readable. If it is faint, move the printer's head-gap lever for multi-part paper or change the ribbon.
+
 ## Back up every day
 
 ```bash

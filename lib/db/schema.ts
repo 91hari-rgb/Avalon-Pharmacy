@@ -50,6 +50,8 @@ export const shop = pgTable('shop', {
   gstin: text('gstin'),
   drugLicence: text('drug_licence'),
   invoicePrefix: text('invoice_prefix').notNull(),
+  /** What bills are printed on. See PAPERS in lib/bill-text.ts; 'page' is an ordinary printer. */
+  billPaper: text('bill_paper', { enum: ['dot-12x6', 'dot-10x6', 'page'] }).notNull().default('dot-12x6'),
 }, (t) => [
   check('shop_single_row', sql`${t.id} = 1`),
   check('shop_gstin_present', sql`${t.gstScheme} = 'unregistered' or ${t.gstin} is not null`),

@@ -12,6 +12,7 @@ export const shopInput = z.object({
   gstScheme: z.enum(['regular', 'composition', 'unregistered']),
   gstin: optionalGstin,
   drugLicence: optionalText,
+  billPaper: z.enum(['dot-12x6', 'dot-10x6', 'page']).default('dot-12x6'),
   // Three letters at most keeps "ABC/26-27/000001" inside GST's 16 characters.
   invoicePrefix: z.string().trim().toUpperCase().regex(/^[A-Z]{1,3}$/, 'Bill prefix must be 1 to 3 letters')
     .refine((p) => p !== 'CN' && p !== 'DN', 'CN and DN are used for credit and debit notes'),

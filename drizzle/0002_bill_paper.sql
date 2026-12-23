@@ -1,0 +1,1 @@
+ALTER TABLE "shop" ADD COLUMN "bill_paper" text DEFAULT 'dot-12x6' NOT NULL;

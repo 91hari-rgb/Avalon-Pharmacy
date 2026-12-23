@@ -89,6 +89,7 @@ export async function saveShopAction(f: FormData) {
     await saveShop(getDb(), {
       name: field(f, 'name'), address: field(f, 'address'), phone: field(f, 'phone'), gstin: field(f, 'gstin'), drugLicence: field(f, 'drugLicence'),
       gstScheme: field(f, 'gstScheme') as z.input<typeof shopInput>['gstScheme'], invoicePrefix: field(f, 'invoicePrefix'),
+      billPaper: field(f, 'billPaper') as z.input<typeof shopInput>['billPaper'],
     })
     return 'Shop details saved.'
   })

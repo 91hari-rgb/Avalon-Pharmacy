@@ -1,0 +1,104 @@
+// Lays a bill out as plain fixed-width text for a dot matrix printer on continuous paper.
+import { plainMoney } from './money'
+
+/** Inches, with the font size that gives 10 or 12 characters to the inch. */
+export const PAPERS = {
+  'dot-12x6': { label: 'Dot matrix, 12 inches wide × 6 inches high', width: 12, height: 6, columns: 110, points: 12 },
+  'dot-10x6': { label: 'Dot matrix, 10 inches wide × 6 inches high', width: 10, height: 6, columns: 96, points: 10 },
+} as const
+export type DotPaper = keyof typeof PAPERS
+export const isDotPaper = (paper: string): paper is DotPaper => Object.hasOwn(PAPERS, paper)
+
+/** Six lines to the inch, leaving two blank lines at each perforation. */
+export const PAGE_LINES = 32
+
+export interface BillText {
+  shop: { name: string; address: string; ids: string }
+  title: string
+  invoiceNo: string
+  date: string
+  paidBy: string
+  note?: string
+  people: string[]
+  items: { name: string; manufacturer: string; hsn: string; batch: string; expiry: string; mrp: number; units: number; gst: string; amount: number }[]
+  totals: [label: string, amount: number][]
+  gst: { rate: string; taxable: number; tax: number }[]
+  billedBy: string
+}
+
+/** Breaks at spaces where it can, and inside a word only when the word is too long. */
+export function wrap(text: string, width: number): string[] {
+  const lines: string[] = []
+  let line = ''
+  for (let word of text.trim().split(/\s+/)) {
+    if (line && line.length + 1 + word.length > width) {
+      lines.push(line)
+      line = ''
+    }
+    while (word.length > width) {
+      lines.push(word.slice(0, width))
+      word = word.slice(width)
+    }
+    line = line ? `${line} ${word}` : word
+  }
+  return [...lines, line]
+}
+
+const bothEnds = (left: string, right: string, width: number) => left.slice(0, width - right.length - 1).padEnd(width - right.length) + right
+
+type Column = [heading: string, width: number, right?: boolean]
+
+/** Returns pages, each a list of lines no wider than `columns` and no longer than PAGE_LINES. */
+export function billPages(b: BillText, columns: number): string[][] {
+  const wide = columns >= 110
+  const fixed: Column[] = [
+    ...(wide ? [['Mfr.', 14] as Column] : []),
+    ['HSN', 8], ['Batch', 12], ['Expiry', 7], ['MRP/pack', 9, true], ['Units', 6, true], ['GST', 5, true], ['Amount', 11, true],
+  ]
+  const name = columns - 4 - fixed.reduce((a, [, w]) => a + w + 1, 0)
+  const layout: Column[] = [['No', 3], ['Medicine', name], ...fixed]
+  const row = (cells: string[]) => {
+    const wrapped = cells.map((c, i) => wrap(c, layout[i][1]))
+    return Array.from({ length: Math.max(...wrapped.map((w) => w.length)) }, (_, n) => (
+      layout.map(([, w, right], i) => (right ? (wrapped[i][n] ?? '').padStart(w) : (wrapped[i][n] ?? '').padEnd(w))).join(' ').trimEnd()
+    ))
+  }
+  const rule = '-'.repeat(columns)
+  const items = b.items.map((i, n) => row([
+    String(n + 1), wide || !i.manufacturer ? i.name : `${i.name} (${i.manufacturer})`, ...(wide ? [i.manufacturer] : []),
+    i.hsn, i.batch, i.expiry, plainMoney(i.mrp), String(i.units), i.gst, plainMoney(i.amount),
+  ]))
+
+  const address = wrap(b.shop.address, columns - 36).slice(0, 2)
+  const left = [b.shop.name.toUpperCase(), ...address, b.shop.ids]
+  const head = (page: string) => {
+    const right = [b.title.toUpperCase(), `No. ${b.invoiceNo}`, `Date ${b.date}  ${b.paidBy}`, page]
+    return [
+      ...Array.from({ length: Math.max(left.length, page ? 4 : 3) }, (_, i) => bothEnds(left[i] ?? '', right[i] ?? '', columns).trimEnd()),
+      ...(b.note ? [b.note.slice(0, columns)] : []),
+      ...b.people.flatMap((p) => wrap(p, columns).slice(0, 2)),
+      rule, ...row(layout.map(([h]) => h)), rule,
+    ]
+  }
+
+  const gst = b.gst.map((g) => `GST ${g.rate} included: taxable ${plainMoney(g.taxable)}, CGST ${plainMoney(g.tax / 2)}, SGST ${plainMoney(g.tax / 2)}`)
+  const totals = b.totals.map(([label, amount]) => `${label.padEnd(10)}${plainMoney(amount).padStart(11)}`)
+  const foot = [
+    rule,
+    ...Array.from({ length: Math.max(gst.length, totals.length) }, (_, i) => bothEnds(gst[i] ?? '', totals[i] ?? '', columns).trimEnd()),
+    '', '', bothEnds(`Billed by ${b.billedBy}`, 'Registered pharmacist / authorised signatory', columns),
+  ]
+
+  // One line is kept for "Continued", so a medicine is never split across the perforation.
+  const room = PAGE_LINES - head('Page').length
+  const pages: string[][] = [[]]
+  for (const item of items) {
+    if (pages.at(-1)!.length + item.length > room - 1) pages.push([])
+    pages.at(-1)!.push(...item)
+  }
+  if (pages.at(-1)!.length + foot.length > room) pages.push([])
+  return pages.map((body, i) => {
+    const last = i === pages.length - 1
+    return [...head(pages.length > 1 ? `Page ${i + 1} of ${pages.length}` : ''), ...body, ...(last ? foot : ['Continued on next page'.padStart(columns)])]
+  })
+}

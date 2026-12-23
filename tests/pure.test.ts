@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { billPages, PAGE_LINES, wrap, type BillText } from '@/lib/bill-text'
 import { financialYear, isDay, parseExpiry, today } from '@/lib/dates'
 import { isGstin, taxInside, taxOnTop } from '@/lib/gst'
 import { parseImport } from '@/lib/import'
@@ -91,4 +92,30 @@ it.each(['rate', 'day', 'expiry', 'text'] as const)('labels the total row when t
   const t = { title: 'T', columns: [['First', kind], ['Amount', 'money']] as [string, 'money'][], rows: [], total: ['Total', 100] }
   expect(displayRows(t).total).toEqual(['Total', '₹1.00'])
   expect(toCsv([t])).toContain('"Total","1.00"')
+})
+
+describe('dot matrix bill', () => {
+  const item = { name: 'Paracetamol 650 mg extended release tablet with a long name', manufacturer: 'Long Maker Pharmaceuticals', hsn: '30049099', batch: 'BATCH-1234567890', expiry: '06/2028', mrp: 123456789, units: 100000, gst: '18%', amount: 123456789 }
+  const bill = (n: number, o = {}): BillText => ({
+    shop: { name: 'Shop', address: 'Long address '.repeat(20), ids: 'GSTIN 32AAPFU0939F1Z4  D.L. No. 1, 2' }, title: 'Tax invoice', invoiceNo: 'ABC/26-27/000001', date: '23/12/2026', paidBy: 'Paid by cash',
+    people: ['Name: Patient', 'Prescribed by: Doctor'], items: Array.from({ length: n }, (_, i) => ({ ...item, name: `Item${i} ${item.name}` })),
+    totals: [['Total', 100], ['Discount', -5], ['Round off', 5], ['TO PAY Rs.', 100]], gst: [5, 18].map((r) => ({ rate: `${r}%`, taxable: 100, tax: 10 })), billedBy: 'A', ...o,
+  })
+  it.each([110, 96])('always fits the paper at %i columns, and prints every item once', (columns) => {
+    for (let n = 1; n <= 40; n++) {
+      const pages = billPages(bill(n), columns)
+      const all = pages.flat().join('\n')
+      expect(Math.max(...pages.flat().map((l) => l.length))).toBeLessThanOrEqual(columns)
+      expect(Math.max(...pages.map((p) => p.length))).toBeLessThanOrEqual(PAGE_LINES)
+      for (let i = 0; i < n; i++) expect(all.split(`Item${i} `)).toHaveLength(2)
+      expect(all.match(/TO PAY/g)).toHaveLength(1)
+      expect(all.match(/Continued/g)?.length ?? 0).toBe(pages.length - 1)
+      if (pages.length > 1) expect(pages[1].join()).toContain(`Page 2 of ${pages.length}`)
+    }
+  })
+  it('wraps names instead of cutting them, so the strength is never lost', () => {
+    expect(wrap('Paracetamol 650 mg', 12)).toEqual(['Paracetamol', '650 mg'])
+    expect(wrap('ABCDEFGH', 3)).toEqual(['ABC', 'DEF', 'GH'])
+    expect(wrap('', 5)).toEqual([''])
+  })
 })
