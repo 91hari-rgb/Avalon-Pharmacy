@@ -5,6 +5,7 @@ import { showExpiry } from '@/lib/dates'
 import { UserError } from '@/lib/errors'
 import { showRate } from '@/lib/gst'
 import { showMoney } from '@/lib/money'
+import { whereIs } from '@/lib/place'
 import { readScanQuantity } from '@/lib/scan'
 import { allocate, priceSale } from '@/lib/sale-math'
 import type { SellableMedicine } from '@/lib/stock'
@@ -69,9 +70,9 @@ export function MedicineCard({ medicine: m, onBill, today, onAdd, onCancel }: {
       </div>
       {batches.length > 0 && (
         <table>
-          <thead><tr><th>Batch</th><th>Expiry</th><th className="num">Units left</th><th className="num">MRP/pack</th><th className="num">Price/pack</th></tr></thead>
+          <thead><tr><th>Batch</th><th>Expiry</th><th>Where</th><th className="num">Units left</th><th className="num">MRP/pack</th><th className="num">Price/pack</th></tr></thead>
           <tbody>{batches.map((b) => (
-            <tr key={b.id}><td>{b.batchNo}</td><td>{showExpiry(b.expiryDate)}</td><td className="num">{b.quantity}</td><td className="num">{showMoney(b.packMrp)}</td><td className="num">{showMoney(b.packPrice)}</td></tr>
+            <tr key={b.id}><td>{b.batchNo}</td><td>{showExpiry(b.expiryDate)}</td><td>{whereIs(b, m.rack)}</td><td className="num">{b.quantity}</td><td className="num">{showMoney(b.packMrp)}</td><td className="num">{showMoney(b.packPrice)}</td></tr>
           ))}</tbody>
         </table>
       )}

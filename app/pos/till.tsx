@@ -6,6 +6,7 @@ import { showExpiry } from '@/lib/dates'
 import { UserError } from '@/lib/errors'
 import { showRate } from '@/lib/gst'
 import { parseMoney, showMoney } from '@/lib/money'
+import { pickFrom } from '@/lib/place'
 import { allocate, priceSale } from '@/lib/sale-math'
 import type { SellableMedicine } from '@/lib/stock'
 import { MedicineCard } from './medicine-card'
@@ -273,9 +274,10 @@ export function Till({ today, held }: { today: string; held: HeldSummary[] }) {
                           onKeyDown={(e) => { if (e.key === 'Enter' && !e.ctrlKey) search.current?.focus() }} />{' '}
                         <span className="muted">{inPacks(Number(l.quantity), m.unitsPerPack)}</span>
                       </td>
-                      <td>{picked.map((p) => (
-                        <div key={p.batch.id}>{m.batches.find((b) => b.id === p.batch.id)!.batchNo}: {p.quantity} <span className="muted">(exp. {showExpiry(p.batch.expiryDate)})</span></div>
-                      ))}</td>
+                      <td>{picked.map((p) => {
+                        const b = m.batches.find((x) => x.id === p.batch.id)!
+                        return <div key={b.id}>{b.batchNo}: {p.quantity} <span className="muted">(exp. {showExpiry(b.expiryDate)}) {pickFrom(b, m.rack, p.quantity)}</span></div>
+                      })}</td>
                       <td className="num">{showRate(m.taxBps)}</td>
                       <td className="num">{bill && showMoney(picked.reduce((a, p) => a + p.gross, 0))}</td>
                       <td className="num"><button className="plain" onClick={() => setLines(lines.filter((x) => x !== l))} aria-label={`Remove ${m.name}`}>Remove</button></td>

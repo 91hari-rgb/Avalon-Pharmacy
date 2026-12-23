@@ -168,7 +168,12 @@ export const batches = pgTable('batches', {
   /** Includes free packs. */
   receivedQuantity: integer('received_quantity').notNull(),
   quantity: integer('quantity').notNull(),
+  /** Set only when this batch is kept somewhere other than the medicine's usual rack. */
+  rack: text('rack'),
+  /** How many of `quantity` are in the store room. The rest are on the shelf. */
+  storeRoom: integer('store_room').notNull().default(0),
 }, (t) => [
+  check('batches_store_room', sql`${t.storeRoom} between 0 and ${t.quantity}`),
   index('batches_medicine_expiry').on(t.medicineId, t.expiryDate),
   index('batches_purchase').on(t.purchaseId),
   check('batches_quantity_not_negative', sql`${t.quantity} >= 0`),

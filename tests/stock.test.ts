@@ -11,7 +11,7 @@ import { cancelOrder, createOrder, getOrder, suggestOrder } from '@/lib/orders'
 import { batches, purchases, sales } from '@/lib/db/schema'
 import { getReport, REPORTS, type ReportName } from '@/lib/reports'
 import {
-  adjustStock, dashboard, getSale, getShop, importOpeningStock, receivePurchase, recordSale, returnSale, returnToSupplier, saveMedicine, searchSellable,
+  adjustStock, dashboard, getSale, getShop, importOpeningStock, listBatches, listRacks, placeBatch, receivePurchase, recordSale, returnSale, returnToSupplier, saveMedicine, searchSellable,
 } from '@/lib/stock'
 
 const url = process.env.TEST_DATABASE_URL
@@ -45,7 +45,7 @@ afterAll(() => pool.end())
 
 const medicine = (o = {}) => saveMedicine(db, { name: 'Test', hsn: '3004', unitsPerPack: 10, reorderLevel: 0, taxBps: 500, schedule: 'none', ...o })
 let invoice = 0
-type Line = { medicineId: number; batchNo?: string; expiryDate?: string; packs?: number; freePacks?: number; taxBps?: number; packPrice?: number }
+type Line = { medicineId: number; batchNo?: string; expiryDate?: string; packs?: number; freePacks?: number; taxBps?: number; packPrice?: number; rack?: string; storePacks?: number }
 /** Packs cost Rs 10 plus GST and sell for Rs 21 with GST in it. */
 const receive = (lines: Line[], printedTotal?: number, o = {}) => {
   const full = lines.map((l) => ({ batchNo: 'B', expiryDate: '2030-01-31', packs: 1, freePacks: 0, packRate: 1000, discountBps: 0, taxBps: 500, packMrp: 2100, packPrice: 2100, ...l }))
@@ -357,4 +357,34 @@ it('sorts slow stock by how long it has gone unsold', async () => {
   const tables = await report('slow')
   expect(tables.map((t) => t.rows.map((r) => r[0]))).toEqual([['Never sold', 'Returned'], ['Sold 60 days ago'], ['Sold 59 days ago'], ['Slow seller']])
   expect(tables[3].rows[0]).toEqual(['Slow seller', null, '2031-01-31', 5, 95, 9500])
+})
+
+describe('where stock is kept', () => {
+  const places = async () => (await db.select().from(batches).orderBy(batches.id)).map((b) => [b.rack, b.quantity, b.storeRoom])
+  it('records the rack and store room as goods arrive', async () => {
+    const m = await medicine()
+    await expect(receive([{ medicineId: m.id, packs: 2, storePacks: 3 }])).rejects.toThrow('more packs in the store room')
+    await receive([{ medicineId: m.id, packs: 5, rack: 'a1', storePacks: 3 }])
+    await receive([{ medicineId: m.id, batchNo: 'C', rack: 'A1' }, { medicineId: m.id, batchNo: 'D', rack: 'Row 2' }])
+    expect(await places()).toEqual([[null, 50, 30], [null, 10, 0], ['ROW 2', 10, 0]])
+    expect((await searchSellable(db, 'Test', NOW))[0].rack).toBe('A1') // The first rack becomes the usual one
+    expect(await listRacks(db)).toEqual(['A1', 'ROW 2'])
+    expect((await listBatches(db, { storeRoom: true })).map((r) => r.batch.batchNo)).toEqual(['B'])
+    expect((await listBatches(db, { query: 'row 2' })).map((r) => r.batch.batchNo)).toEqual(['D'])
+  })
+  it('sells from the shelf first, and moves without changing stock', async () => {
+    const m = await medicine()
+    await receive([{ medicineId: m.id, packs: 5, rack: 'A1', storePacks: 3 }])
+    const sale = await sell([{ medicineId: m.id, quantity: 10 }], 2100)
+    expect(await places()).toEqual([[null, 40, 30]])
+    await sell([{ medicineId: m.id, quantity: 25 }], 5300)
+    expect(await places()).toEqual([[null, 15, 15]])
+    await returnSale(db, ctx, { saleId: sale.id, refundMethod: 'cash', resellable: true, items: [{ saleItemId: 1, quantity: 10 }] })
+    expect(await places()).toEqual([[null, 25, 15]])
+    await placeBatch(db, { batchId: 1, rack: 'B2', storeRoom: 5 })
+    expect(await places()).toEqual([['B2', 25, 5]])
+    await placeBatch(db, { batchId: 1, rack: 'a1', storeRoom: 0 })
+    expect(await places()).toEqual([[null, 25, 0]])
+    await expect(placeBatch(db, { batchId: 1, rack: 'A1', storeRoom: 26 })).rejects.toThrow('not that many')
+  })
 })

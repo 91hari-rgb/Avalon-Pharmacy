@@ -15,8 +15,8 @@ import { parseImport } from '@/lib/import'
 import { cancelOrder, createOrder, type orderInput } from '@/lib/orders'
 import { COOKIE, currentUser } from '@/lib/session'
 import {
-  adjustStock, importOpeningStock, receivePurchase, recordSale, returnSale, returnToSupplier, saveMedicine, searchSellable, sellableByIds,
-  type adjustmentInput, type Context, type purchaseInput, type purchaseReturnInput, type saleInput, type saleReturnInput, type SellableMedicine,
+  adjustStock, importOpeningStock, placeBatch, receivePurchase, recordSale, returnSale, returnToSupplier, saveMedicine, searchSellable, sellableByIds,
+  type adjustmentInput, type Context, type placeInput, type purchaseInput, type purchaseReturnInput, type saleInput, type saleReturnInput, type SellableMedicine,
 } from '@/lib/stock'
 
 export type Result<T = string> = { ok: true; data: T } | { ok: false; message: string }
@@ -148,6 +148,10 @@ export async function returnToSupplierAction(input: z.input<typeof purchaseRetur
 }
 export async function adjustStockAction(input: z.input<typeof adjustmentInput>) {
   return as('pharmacist', async (ctx) => { const b = await adjustStock(getDb(), ctx, input); return `Batch ${b.batchNo} now has ${b.quantity} units.` })
+}
+
+export async function placeBatchAction(input: z.input<typeof placeInput>) {
+  return as('pharmacist', async () => { const b = await placeBatch(getDb(), input); return `Saved. Batch ${b.batchNo} has ${b.quantity - b.storeRoom} units on the shelf and ${b.storeRoom} in the store room.` })
 }
 
 // ---------- Selling ----------

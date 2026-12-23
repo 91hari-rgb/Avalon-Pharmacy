@@ -15,7 +15,7 @@ export function MedicineForm({ medicine: m }: { medicine?: typeof medicines.$inf
       <label>Schedule<select name="schedule" defaultValue={m?.schedule ?? 'none'}><option value="none">None</option><option>H</option><option>H1</option><option>X</option></select></label>
       <label>Units per pack<input name="unitsPerPack" type="number" min="1" defaultValue={m?.unitsPerPack ?? 10} required /></label>
       <label>Reorder level (units)<input name="reorderLevel" type="number" min="0" defaultValue={m?.reorderLevel ?? 0} required /></label>
-      <label>Rack<input name="rack" className="short" defaultValue={m?.rack ?? ''} /></label>
+      <label>Usual rack or row<input name="rack" className="short" defaultValue={m?.rack ?? ''} /></label>
       <label>Barcode<input name="barcode" defaultValue={m?.barcode ?? ''} /></label>
     </ActionForm>
   )

@@ -4,14 +4,14 @@ import { useState, useTransition } from 'react'
 import { Message } from '@/components/action-form'
 import { showExpiry } from '@/lib/dates'
 import { showMoney } from '@/lib/money'
-import { adjustStockAction, returnToSupplierAction, type Result } from '../actions'
+import { adjustStockAction, placeBatchAction, returnToSupplierAction, type Result } from '../actions'
 
 interface Row {
   id: number; medicine: string; rack: string | null; batchNo: string; expiryDate: string; quantity: number
-  packPrice: number; unitsPerPack: number; supplierId: number | null; supplier: string
+  packPrice: number; unitsPerPack: number; supplierId: number | null; supplier: string; storeRoom: number
 }
 
-export function BatchTable({ rows, suppliers, today }: { rows: Row[]; suppliers: { id: number; name: string }[]; today: string }) {
+export function BatchTable({ rows, suppliers, racks, today }: { rows: Row[]; racks: string[]; suppliers: { id: number; name: string }[]; today: string }) {
   const [picked, setPicked] = useState<Record<number, string>>({})
   const [supplierId, setSupplierId] = useState('')
   const [reason, setReason] = useState('')
@@ -43,22 +43,36 @@ export function BatchTable({ rows, suppliers, today }: { rows: Row[]; suppliers:
     <>
       <section className="card">
         <table>
-          <thead><tr><th><span className="muted">Pick</span></th><th>Medicine</th><th>Rack</th><th>Batch</th><th>Expiry</th><th>Supplier</th><th className="num">Price/pack</th><th className="num">Units left</th></tr></thead>
+          <thead><tr><th><span className="muted">Pick</span></th><th>Medicine</th><th>Rack</th><th>Batch</th><th>Expiry</th><th>Supplier</th><th className="num">Price/pack</th><th className="num">On shelf</th><th className="num">In store room</th><th className="num">Units left</th></tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.id}>
               <td><input type="checkbox" aria-label={`Pick ${r.medicine}, batch ${r.batchNo}`} checked={picked[r.id] !== undefined}
                 onChange={(e) => setPicked(({ [r.id]: _, ...rest }) => (e.target.checked ? { ...rest, [r.id]: String(r.quantity) } : rest))} /></td>
               <td>{r.medicine}</td><td>{r.rack}</td><td>{r.batchNo}</td>
               <td className={r.expiryDate < today ? 'bad' : undefined}>{showExpiry(r.expiryDate)}{r.expiryDate < today && ' (expired)'}</td>
-              <td>{r.supplier}</td><td className="num">{showMoney(r.packPrice)}</td><td className="num">{r.quantity}</td>
+              <td>{r.supplier}</td><td className="num">{showMoney(r.packPrice)}</td><td className="num">{r.quantity - r.storeRoom}</td><td className="num">{r.storeRoom || ''}</td><td className="num">{r.quantity}</td>
             </tr>
           ))}</tbody>
         </table>
       </section>
       <section className="card">
-        <h2>Return, write off or correct</h2>
+        <h2>Move, return, write off or correct</h2>
         {chosen.length === 0 ? <p className="muted">Tick one or more batches above.</p> : (
           <div className="stack">
+            {one && (
+              // Shows the new figures after each save.
+              <form key={`${one.id}|${one.rack}|${one.storeRoom}|${one.quantity}`} className="row" onSubmit={(e) => {
+                e.preventDefault()
+                const f = new FormData(e.currentTarget)
+                run(() => placeBatchAction({ batchId: one.id, rack: String(f.get('rack')), storeRoom: Number(f.get('storeRoom')) }))
+              }}>
+                <datalist id="racks">{racks.map((r) => <option key={r} value={r} />)}</datalist>
+                <label>Rack or row<input name="rack" list="racks" className="short" defaultValue={one.rack ?? ''} /></label>
+                <label>Units in store room (of {one.quantity})<input name="storeRoom" type="number" min="0" max={one.quantity} defaultValue={one.storeRoom} required /></label>
+                <button disabled={pending}>Save place</button>
+                <span className="muted">To refill the shelf, lower the store room number.</span>
+              </form>
+            )}
             {chosen.map((r) => (
               <label key={r.id}>{r.medicine}, batch {r.batchNo}: units (of {r.quantity})
                 <input type="number" min="1" value={picked[r.id]} onChange={(e) => setPicked({ ...picked, [r.id]: e.target.value })} />

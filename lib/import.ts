@@ -3,8 +3,8 @@ import { parseMoney } from './money'
 import { openingRow } from './stock'
 import type { z } from 'zod'
 
-export const IMPORT_COLUMNS = ['name', 'manufacturer', 'hsn', 'gst', 'schedule', 'barcode', 'units_per_pack', 'batch', 'expiry', 'units', 'cost', 'mrp', 'price'] as const
-const OPTIONAL = ['manufacturer', 'schedule', 'barcode', 'price']
+export const IMPORT_COLUMNS = ['name', 'manufacturer', 'hsn', 'gst', 'schedule', 'barcode', 'units_per_pack', 'batch', 'expiry', 'units', 'cost', 'mrp', 'price', 'rack', 'store_room'] as const
+const OPTIONAL = ['manufacturer', 'schedule', 'barcode', 'price', 'rack', 'store_room']
 
 export function parseCsv(text: string): string[][] {
   const rows: string[][] = [[]]
@@ -54,7 +54,7 @@ export function parseImport(text: string) {
     const expiryDate = parseExpiry(get('expiry'))
     if (!expiryDate) say('expiry must look like 06/27')
     const row = {
-      name: get('name'), manufacturer: get('manufacturer'), hsn: get('hsn'), taxBps, schedule: schedule as 'none', barcode: get('barcode'),
+      name: get('name'), manufacturer: get('manufacturer'), hsn: get('hsn'), taxBps, schedule: schedule as 'none', barcode: get('barcode'), rack: get('rack'), storeRoom: Number(get('store_room') || 0),
       unitsPerPack: Number(get('units_per_pack')), batchNo: get('batch'), expiryDate: expiryDate ?? '2000-01-01', units: Number(get('units')),
       packCost: money('cost'), packMrp: money('mrp'), packPrice: money('price', get('price') || get('mrp')),
     }

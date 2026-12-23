@@ -5,6 +5,7 @@ import { isGstin, taxInside, taxOnTop } from '@/lib/gst'
 import { parseImport } from '@/lib/import'
 import { parseMoney } from '@/lib/money'
 import { displayRows, toCsv } from '@/lib/reports'
+import { pickFrom, whereIs } from '@/lib/place'
 import { readScanQuantity } from '@/lib/scan'
 import { allocate, priceSale, type SellableBatch } from '@/lib/sale-math'
 
@@ -138,4 +139,14 @@ it('imports barcodes, and spots ones Excel has shortened', () => {
   const file = (code: string) => `name,hsn,gst,units_per_pack,batch,expiry,units,cost,mrp,barcode\nA,3004,5,10,B,06/27,1,1,1,${code}`
   expect(parseImport(file('8901234567894')).rows[0].barcode).toBe('8901234567894')
   expect(parseImport(file('8.90123E+12')).errors[0]).toContain('shortened')
+})
+
+it('says where a batch is and where to pick from', () => {
+  const b = { rack: null, quantity: 100, storeRoom: 60 }
+  expect(whereIs(b, 'A1')).toBe('Rack A1: 40, store room: 60')
+  expect(whereIs({ ...b, rack: 'B2' }, 'A1')).toBe('Rack B2: 40, store room: 60')
+  expect(whereIs({ ...b, storeRoom: 100 }, 'A1')).toBe('Store room: 100')
+  expect(whereIs({ ...b, storeRoom: 0 }, null)).toBe('Shelf: 100')
+  expect([pickFrom(b, 'A1', 40), pickFrom(b, 'A1', 50), pickFrom({ ...b, storeRoom: 100 }, 'A1', 5), pickFrom(b, null, 5)])
+    .toEqual(['Rack A1', 'Rack A1, 10 from store room', '5 from store room', ''])
 })

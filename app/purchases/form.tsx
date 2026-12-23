@@ -8,9 +8,9 @@ import { parseMoney, showMoney } from '@/lib/money'
 import { isInterState, pricePurchaseLine } from '@/lib/purchase-math'
 import { receivePurchaseAction } from '../actions'
 
-interface Medicine { id: number; name: string; unitsPerPack: number; taxBps: number }
+interface Medicine { id: number; name: string; unitsPerPack: number; taxBps: number; rack: string | null; barcode: string | null }
 let nextKey = 0
-const blank = () => ({ key: nextKey++, medicine: '', batchNo: '', expiry: '', packs: '', freePacks: '', rate: '', discount: '', taxBps: '500', mrp: '', price: '' })
+const blank = () => ({ key: nextKey++, medicine: '', batchNo: '', expiry: '', packs: '', freePacks: '', rate: '', discount: '', taxBps: '500', mrp: '', price: '', rack: '', storePacks: '' })
 type Line = ReturnType<typeof blank>
 
 /** Reads one row of the form, or says what is wrong with it. */
@@ -24,17 +24,17 @@ function read(l: Line, medicines: Medicine[]) {
   if (packRate === null || packMrp === null || packPrice === null) return `${medicine.name}: enter prices like 22.75.`
   return {
     medicineId: medicine.id, batchNo: l.batchNo, expiryDate, packs: Number(l.packs || 0), freePacks: Number(l.freePacks || 0), packRate,
-    discountBps: Math.round(Number(l.discount || 0) * 100), taxBps: Number(l.taxBps), packMrp, packPrice,
+    discountBps: Math.round(Number(l.discount || 0) * 100), taxBps: Number(l.taxBps), packMrp, packPrice, rack: l.rack, storePacks: Number(l.storePacks || 0),
   }
 }
 
 export interface FromOrder { id: number; orderNo: string; supplierId: number; lines: { medicine: string; packs: number; taxBps: number }[] }
 
-export function PurchaseForm({ medicines, suppliers, shopGstin, today, order }: {
-  medicines: Medicine[]; suppliers: { id: number; name: string; gstin: string | null }[]; shopGstin: string | null; today: string; order?: FromOrder
+export function PurchaseForm({ medicines, suppliers, shopGstin, today, racks, order }: {
+  medicines: Medicine[]; suppliers: { id: number; name: string; gstin: string | null }[]; shopGstin: string | null; today: string; racks: string[]; order?: FromOrder
 }) {
   const [head, setHead] = useState({ supplierId: order ? String(order.supplierId) : '', supplierInvoiceNo: '', invoiceDate: today, printedTotal: '' })
-  const [lines, setLines] = useState<Line[]>(() => order?.lines.map((l) => ({ ...blank(), medicine: l.medicine, packs: String(l.packs), taxBps: String(l.taxBps) })) ?? [blank()])
+  const [lines, setLines] = useState<Line[]>(() => order?.lines.map((l) => ({ ...blank(), medicine: l.medicine, packs: String(l.packs), taxBps: String(l.taxBps), rack: medicines.find((m) => m.name === l.medicine)?.rack ?? '' })) ?? [blank()])
   const [from, setFrom] = useState(order)
   const [message, setMessage] = useState<{ ok: boolean; text: string }>()
   const [pending, start] = useTransition()
@@ -74,6 +74,7 @@ export function PurchaseForm({ medicines, suppliers, shopGstin, today, order }: 
     <form className="card" onSubmit={submit}>
       <h2>Enter a supplier invoice</h2>
       {from && <p>Filled in from order {from.orderNo}. Change the packs to what actually arrived, and remove anything that did not come. Saving closes the order.</p>}
+      <datalist id="racks">{racks.map((r) => <option key={r} value={r} />)}</datalist>
       <datalist id="medicines">{medicines.map((m) => <option key={m.id} value={m.name} />)}</datalist>
       <div className="row">
         <label>Supplier
@@ -87,10 +88,11 @@ export function PurchaseForm({ medicines, suppliers, shopGstin, today, order }: 
       </div>
       {lines.map((l, i) => (
         <fieldset key={l.key} className="line row">
-          <label>Medicine
-            <input list="medicines" required value={l.medicine} onChange={(e) => {
-              const m = medicines.find((x) => x.name === e.target.value)
-              set(l.key, { medicine: e.target.value, ...(m && { taxBps: String(m.taxBps) }) })
+          <label>Medicine, or scan it
+            <input list="medicines" required value={l.medicine} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault() /* A scanner's Enter must not send the form */ }} onChange={(e) => {
+              const typed = e.target.value
+              const m = medicines.find((x) => x.name === typed || (x.barcode && x.barcode === typed.trim()))
+              set(l.key, { medicine: m?.name ?? typed, ...(m && { taxBps: String(m.taxBps), rack: m.rack ?? '' }) })
             }} />
           </label>
           {input(l, 'batchNo', 'Batch', { required: true })}
@@ -102,6 +104,8 @@ export function PurchaseForm({ medicines, suppliers, shopGstin, today, order }: 
           <label>GST<select value={l.taxBps} onChange={(e) => set(l.key, { taxBps: e.target.value })}>{GST_RATES.map((r) => <option key={r} value={r}>{showRate(r)}</option>)}</select></label>
           {input(l, 'mrp', 'MRP/pack (₹)', { required: true, inputMode: 'decimal' })}
           {input(l, 'price', 'Sell at (₹)', { inputMode: 'decimal', placeholder: 'MRP' })}
+          {input(l, 'rack', 'Rack or row', { list: 'racks', placeholder: 'A1' })}
+          {input(l, 'storePacks', 'Packs to store room', { type: 'number', min: 0, max: (Number(l.packs) || 0) + (Number(l.freePacks) || 0) })}
           <span className="num" style={{ paddingBottom: 8 }}>{showMoney(priced[i].taxable + priced[i].tax)}</span>
           {lines.length > 1 && <button type="button" className="plain" aria-label={`Remove line ${i + 1}`} onClick={() => setLines(lines.filter((x) => x.key !== l.key))}>Remove</button>}
         </fieldset>

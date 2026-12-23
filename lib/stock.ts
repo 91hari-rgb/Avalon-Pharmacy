@@ -22,6 +22,7 @@ export const optionalText = text.max(300).nullish().transform((v) => v || null)
 export const optionalGstin = text.toUpperCase().nullish().transform((v) => v || null)
   .refine((v) => v === null || isGstin(v), 'That GSTIN is not valid. Check it against the bill')
 export const day = z.string().refine(isDay, 'Enter a valid date')
+const rack = text.max(40).toUpperCase().nullish().transform((v) => v || null)
 const count = z.number().int('Use whole numbers').positive('Must be above zero').max(1_000_000)
 export const amount = z.number().int().min(0).max(10_000_000_00)
 const rate = z.number().refine(isGstRate, 'Choose a GST rate')
@@ -49,7 +50,11 @@ export async function nextNumber(tx: Tx, series: string, today: string) {
 async function move(
   tx: Tx, ctx: Context, batchId: number, type: typeof stockMovements.$inferInsert['type'], quantity: number, reason?: string,
 ) {
-  const [batch] = await tx.update(batches).set({ quantity: sql`${batches.quantity} + ${quantity}` })
+  const [batch] = await tx.update(batches).set({
+    quantity: sql`${batches.quantity} + ${quantity}`,
+    // Stock leaves the shelf first, and the store room only once the shelf is empty.
+    storeRoom: sql`least(${batches.storeRoom}, ${batches.quantity} + ${quantity})`,
+  })
     .where(and(eq(batches.id, batchId), gte(sql`${batches.quantity} + ${quantity}`, 0))).returning()
   if (!batch) throw new UserError('There is not that much left in the batch. Refresh and check the quantity.')
   await tx.insert(stockMovements).values({ batchId, type, quantity, reason, movedOn: ctx.today, createdBy: ctx.userId })
@@ -63,7 +68,7 @@ export const medicineInput = z.object({
   genericName: optionalText,
   manufacturer: optionalText,
   barcode: optionalText,
-  rack: optionalText,
+  rack,
   hsn,
   taxBps: rate,
   schedule: z.enum(['none', 'H', 'H1', 'X']),
@@ -106,6 +111,10 @@ export const purchaseInput = z.object({
     taxBps: rate,
     packMrp: amount,
     packPrice: amount,
+    /** Where it goes. Empty means the medicine's usual rack. */
+    rack,
+    /** Packs, out of those received, that go to the store room. */
+    storePacks: z.number().int().min(0).max(200_000).default(0),
   })).min(1, 'Add at least one line').max(500),
 })
 
@@ -117,6 +126,7 @@ export async function receivePurchase(db: Db, ctx: Context, raw: z.input<typeof 
   if (input.invoiceDate > ctx.today) throw new UserError('The invoice date is in the future.')
   for (const l of input.lines) {
     if (l.packs + l.freePacks === 0) throw new UserError(`Enter the packs for batch ${l.batchNo}.`)
+    if (l.storePacks > l.packs + l.freePacks) throw new UserError(`Batch ${l.batchNo}: more packs in the store room than were received.`)
     if (l.expiryDate < ctx.today) throw new UserError(`Batch ${l.batchNo} has already expired.`)
     if (l.packPrice > l.packMrp) throw new UserError(`Batch ${l.batchNo}: selling price is above the MRP.`)
   }
@@ -150,6 +160,14 @@ export async function receivePurchase(db: Db, ctx: Context, raw: z.input<typeof 
           .where(and(eq(purchaseOrders.id, input.orderId), eq(purchaseOrders.status, 'open'), eq(purchaseOrders.supplierId, supplier.id))).returning()
         if (!order) throw new UserError('That order is already received or cancelled, or is for a different supplier.')
       }
+      // The first rack a medicine is given becomes its usual one.
+      for (const l of priced) {
+        const medicine = byId.get(l.medicineId)
+        if (medicine && l.rack && !medicine.rack) {
+          await tx.update(medicines).set({ rack: l.rack }).where(eq(medicines.id, medicine.id))
+          medicine.rack = l.rack
+        }
+      }
       const created = await tx.insert(batches).values(priced.map((l) => {
         const medicine = byId.get(l.medicineId)
         if (!medicine) throw new UserError('Choose a medicine on every line.')
@@ -159,7 +177,7 @@ export async function receivePurchase(db: Db, ctx: Context, raw: z.input<typeof 
           medicineId: medicine.id, purchaseId: purchase.id, batchNo: l.batchNo.toUpperCase(), expiryDate: l.expiryDate,
           unitsPerPack: medicine.unitsPerPack, packMrp: l.packMrp, packPrice: l.packPrice, hsn: medicine.hsn, taxBps: l.taxBps,
           taxable: l.taxable, tax: l.tax, cost: us.gstScheme === 'regular' ? l.taxable : l.taxable + l.tax,
-          receivedQuantity: quantity, quantity,
+          receivedQuantity: quantity, quantity, rack: l.rack === medicine.rack ? null : l.rack, storeRoom: l.storePacks * medicine.unitsPerPack,
         }
       })).returning()
       await tx.insert(stockMovements).values(created.map((b) => (
@@ -221,12 +239,31 @@ export async function adjustStock(db: Db, ctx: Context, raw: z.input<typeof adju
   return db.transaction((tx) => move(tx, ctx, a.batchId, a.kind, a.change, a.reason))
 }
 
+export const placeInput = z.object({ batchId: z.number().int(), rack, storeRoom: z.number().int('Use whole numbers').min(0) })
+
+/** Records where a batch is kept. The amount in stock does not change. */
+export async function placeBatch(db: Db, raw: z.input<typeof placeInput>) {
+  const p = placeInput.parse(raw)
+  const [usual] = await db.select({ rack: medicines.rack }).from(batches).innerJoin(medicines, eq(batches.medicineId, medicines.id)).where(eq(batches.id, p.batchId))
+  const [batch] = await db.update(batches).set({ rack: p.rack === usual?.rack ? null : p.rack, storeRoom: p.storeRoom })
+    .where(and(eq(batches.id, p.batchId), gte(batches.quantity, p.storeRoom))).returning()
+  if (!batch) throw new UserError('There are not that many units left in the batch.')
+  return batch
+}
+
+/** Racks already in use, offered as suggestions. */
+export async function listRacks(db: Db) {
+  const { rows } = await db.execute<{ rack: string }>(sql`select rack from medicines where rack is not null union select rack from batches where rack is not null order by 1`)
+  return rows.map((r) => r.rack)
+}
+
 // ---------- Opening stock ----------
 
-export const openingRow = medicineInput.omit({ genericName: true, rack: true, reorderLevel: true }).extend({
+export const openingRow = medicineInput.omit({ genericName: true, reorderLevel: true }).extend({
   batchNo: text.min(1, 'batch is missing').max(50),
   expiryDate: day,
   units: count,
+  storeRoom: z.number().int().min(0).default(0),
   packCost: amount,
   packMrp: amount,
   packPrice: amount,
@@ -245,6 +282,7 @@ export async function importOpeningStock(db: Db, ctx: Context, raw: z.input<type
     let added = 0
     for (const [i, r] of rows.entries()) {
       if (r.packPrice > r.packMrp) throw new UserError(`Row ${i + 2}: selling price is above the MRP.`)
+      if (r.storeRoom > r.units) throw new UserError(`Row ${i + 2}: store_room is more than units.`)
       let medicine = known.get(r.name.toLowerCase())
       if (r.barcode) {
         const owner = barcodes.get(r.barcode)
@@ -257,7 +295,7 @@ export async function importOpeningStock(db: Db, ctx: Context, raw: z.input<type
       }
       if (!medicine) {
         [medicine] = await tx.insert(medicines).values({
-          name: r.name, manufacturer: r.manufacturer, hsn: r.hsn, taxBps: r.taxBps, schedule: r.schedule, barcode: r.barcode,
+          name: r.name, manufacturer: r.manufacturer, hsn: r.hsn, taxBps: r.taxBps, schedule: r.schedule, barcode: r.barcode, rack: r.rack,
           unitsPerPack: r.unitsPerPack, reorderLevel: 0,
         }).returning()
         known.set(r.name.toLowerCase(), medicine)
@@ -271,6 +309,7 @@ export async function importOpeningStock(db: Db, ctx: Context, raw: z.input<type
       const [batch] = await tx.insert(batches).values({
         medicineId: medicine.id, batchNo, expiryDate: r.expiryDate, unitsPerPack: r.unitsPerPack, packMrp: r.packMrp,
         packPrice: r.packPrice, hsn: r.hsn, taxBps: r.taxBps, taxable: cost, tax: 0, cost, receivedQuantity: r.units, quantity: r.units,
+        rack: r.rack === medicine.rack ? null : r.rack, storeRoom: r.storeRoom,
       }).returning()
       await tx.insert(stockMovements).values({ batchId: batch.id, type: 'opening', quantity: r.units, movedOn: ctx.today, createdBy: ctx.userId })
     }
@@ -475,7 +514,7 @@ export async function listMedicines(db: Db, today: string, query = '') {
 }
 
 /** Batches with stock, soonest expiry first. */
-export async function listBatches(db: Db, filter: { query?: string; expiringBy?: string }) {
+export async function listBatches(db: Db, filter: { query?: string; expiringBy?: string; storeRoom?: boolean }) {
   const q = filter.query?.trim()
   return db.select({ batch: batches, medicine: medicines, supplier: suppliers }).from(batches)
     .innerJoin(medicines, eq(batches.medicineId, medicines.id))
@@ -483,8 +522,9 @@ export async function listBatches(db: Db, filter: { query?: string; expiringBy?:
     .leftJoin(suppliers, eq(purchases.supplierId, suppliers.id))
     .where(and(
       gt(batches.quantity, 0),
+      filter.storeRoom ? gt(batches.storeRoom, 0) : undefined,
       filter.expiringBy ? sql`${batches.expiryDate} <= ${filter.expiringBy}` : undefined,
-      q ? or(ilike(medicines.name, contains(q)), ilike(batches.batchNo, contains(q)), ilike(suppliers.name, contains(q))) : undefined,
+      q ? or(ilike(medicines.name, contains(q)), ilike(batches.batchNo, contains(q)), ilike(suppliers.name, contains(q)), sql`coalesce(${batches.rack}, ${medicines.rack}) ilike ${contains(q)}`) : undefined,
     )).orderBy(asc(batches.expiryDate), asc(medicines.name)).limit(500)
 }
 

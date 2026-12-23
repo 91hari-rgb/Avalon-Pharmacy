@@ -4,6 +4,7 @@ import { customerDues, supplierDues } from './accounts'
 import { addDays, showDay, showExpiry } from './dates'
 import type { Db } from './db'
 import { showRate } from './gst'
+import { whereIs } from './place'
 import { plainMoney, showMoney } from './money'
 import { listBatches, listMedicines, type Shop } from './stock'
 
@@ -226,8 +227,8 @@ export const REPORTS = {
   },
   stock: {
     title: 'Stock value', role: 'pharmacist', dated: false, about: 'What is on the shelves now, at cost and at MRP.',
-    run: async (db) => [withTotal(await table(db, 'Stock on hand', [['Medicine', 'text'], ['Manufacturer', 'text'], ['Rack', 'text'], ['Units', 'number'], ['Value at cost', 'money'], ['Value at MRP', 'money']], sql`
-      select m.name, m.manufacturer, m.rack, sum(b.quantity) as units, sum(round(b.cost::numeric * b.quantity / b.received_quantity)) as cost,
+    run: async (db) => [withTotal(await table(db, 'Stock on hand', [['Medicine', 'text'], ['Manufacturer', 'text'], ['Rack', 'text'], ['Units', 'number'], ['In store room', 'number'], ['Value at cost', 'money'], ['Value at MRP', 'money']], sql`
+      select m.name, m.manufacturer, m.rack, sum(b.quantity) as units, sum(b.store_room) as store, sum(round(b.cost::numeric * b.quantity / b.received_quantity)) as cost,
         sum(round(b.pack_mrp::numeric * b.quantity / b.units_per_pack)) as mrp
       from batches b join medicines m on m.id = b.medicine_id where b.quantity > 0 group by m.id order by m.name`))],
   },
@@ -235,9 +236,9 @@ export const REPORTS = {
     title: 'Expiry list', role: 'pharmacist', dated: false, about: 'Stock that has expired or expires within six months.',
     run: async (db, p) => [withTotal({
       title: 'Expired or expiring within six months',
-      columns: [['Medicine', 'text'], ['Batch', 'text'], ['Expiry', 'expiry'], ['Supplier', 'text'], ['Units', 'number'], ['Value at cost', 'money']],
+      columns: [['Medicine', 'text'], ['Batch', 'text'], ['Expiry', 'expiry'], ['Supplier', 'text'], ['Where', 'text'], ['Units', 'number'], ['Value at cost', 'money']],
       rows: (await listBatches(db, { expiringBy: addDays(p.today, 183) })).map(({ batch: b, medicine, supplier }) => (
-        [medicine.name, b.batchNo, b.expiryDate, supplier?.name ?? 'Opening stock', b.quantity, Math.round((b.cost * b.quantity) / b.receivedQuantity)]
+        [medicine.name, b.batchNo, b.expiryDate, supplier?.name ?? 'Opening stock', whereIs(b, medicine.rack), b.quantity, Math.round((b.cost * b.quantity) / b.receivedQuantity)]
       )),
     })],
   },
