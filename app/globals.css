@@ -1,0 +1,31 @@
+:root { --ink: #17302b; --muted: #55706a; --line: #d5e0dc; --bg: #f3f7f5; --card: #fff; --accent: #0b6b57; --bad: #a42a1c; --warn: #8a5300; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+header { display: flex; flex-wrap: wrap; gap: 8px 28px; align-items: center; padding: 14px 24px; background: var(--card); border-bottom: 1px solid var(--line); }
+nav { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+a { color: var(--accent); }
+main { max-width: 1080px; margin: 0 auto; padding: 24px; }
+h1 { font-size: 26px; margin: 0 0 16px; }
+h2 { font-size: 18px; margin: 0 0 12px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 18px; margin-bottom: 20px; overflow-x: auto; }
+.row { display: flex; flex-wrap: wrap; gap: 14px; align-items: end; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; margin-bottom: 20px; }
+.stats .card { margin: 0; }
+.stats b { display: block; font-size: 26px; font-variant-numeric: tabular-nums; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: 14px; color: var(--muted); font-weight: 600; }
+th, td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+label { display: grid; gap: 4px; font-size: 14px; color: var(--muted); }
+label.check { display: flex; align-items: center; gap: 8px; padding-bottom: 9px; }
+input, select { font: inherit; color: var(--ink); padding: 8px 10px; border: 1px solid #93a8a1; border-radius: 6px; background: #fff; min-width: 0; }
+input[type='number'], input.short { width: 110px; }
+button { font: inherit; padding: 9px 16px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+button.plain { background: none; color: var(--accent); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+:focus-visible { outline: 3px solid #e0a43a; outline-offset: 2px; }
+.muted { color: var(--muted); }
+.bad { color: var(--bad); }
+.warn { color: var(--warn); }
+.total { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+@media print { header, .no-print { display: none; } body { background: #fff; } .card { border: 0; } }
