@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm'
+import { GST_RATES } from '../gst'
 import type { HeldContents } from '../held'
 import {
   bigint, boolean, check, date, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uuid, type AnyPgColumn,
@@ -52,6 +53,8 @@ export const shop = pgTable('shop', {
   invoicePrefix: text('invoice_prefix').notNull(),
   /** What bills are printed on. See PAPERS in lib/bill-text.ts; 'page' is an ordinary printer. */
   billPaper: text('bill_paper', { enum: ['dot-12x6', 'dot-10x6', 'page'] }).notNull().default('dot-12x6'),
+  /** GST rates offered in forms, in basis points. */
+  gstRates: integer('gst_rates').array().notNull().default(GST_RATES),
 }, (t) => [
   check('shop_single_row', sql`${t.id} = 1`),
   check('shop_gstin_present', sql`${t.gstScheme} = 'unregistered' or ${t.gstin} is not null`),
@@ -210,6 +213,26 @@ export const sales = pgTable('sales', {
   check('sales_total_consistent', sql`${t.total} = ${t.subtotal} - ${t.discount} + ${t.roundOff} and ${t.total} >= 0`),
   check('sales_credit_has_customer', sql`${t.paymentMethod} <> 'credit' or ${t.customerId} is not null`),
 ])
+
+/** A change of GST rate, planned or done. */
+export const gstChanges = pgTable('gst_changes', {
+  id: id(),
+  fromBps: integer('from_bps').notNull(),
+  toBps: integer('to_bps').notNull(),
+  /** Which medicines at the old rate. Worked out on the day, so ones added meanwhile are included. */
+  hsn: text('hsn'),
+  name: text('name'),
+  except: integer('except').array().notNull(),
+  adjustPrices: boolean('adjust_prices').notNull(),
+  startsOn: date('starts_on').notNull(),
+  note: text('note'),
+  appliedAt: timestamp('applied_at', { withTimezone: true }),
+  /** What it changed, so it can be undone. Prices are [batch, before, after]. */
+  done: jsonb('done').$type<{ medicines: number[]; prices: [number, number, number][] }>(),
+  undoneAt: timestamp('undone_at', { withTimezone: true }),
+  createdBy: createdBy(),
+  createdAt: createdAt(),
+}, (t) => [check('gst_changes_rates_valid', sql`${t.toBps} between 0 and 10000 and ${t.fromBps} <> ${t.toBps}`)])
 
 /** A bill put aside to serve someone else. Its id becomes the sale's request id, so it can only be charged once. */
 export const heldBills = pgTable('held_bills', {

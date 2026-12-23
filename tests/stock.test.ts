@@ -6,9 +6,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { addSupplier, customerDues, recordPayment, saveShop, supplierDues } from '@/lib/accounts'
 import { addUser, setActive, setPassword, signIn, userForToken } from '@/lib/auth'
 import { connect } from '@/lib/db'
+import { addRate, applyDueRates, cancelRateChange, changeRate, removeRate, undoRateChange } from '@/lib/gst-changes'
 import { discardBill, holdBill, listHeldBills, openHeldBill } from '@/lib/held'
 import { cancelOrder, createOrder, getOrder, suggestOrder } from '@/lib/orders'
-import { batches, purchases, sales } from '@/lib/db/schema'
+import { batches, medicines as medicineTable, purchases, sales } from '@/lib/db/schema'
 import { getReport, REPORTS, type ReportName } from '@/lib/reports'
 import {
   adjustStock, dashboard, getSale, getShop, getDebitNote, importOpeningStock, listBatches, listRacks, placeBatch, receivePurchase, recordSale, returnSale, returnToSupplier, saveMedicine, searchSellable,
@@ -28,7 +29,7 @@ const setShop = (o = {}) => saveShop(db, { name: 'Shop', address: 'Kozhikode', g
 
 beforeAll(() => migrate(db, { migrationsFolder: 'drizzle' }))
 beforeEach(async () => {
-  await db.execute(sql`truncate held_bills, purchase_orders, purchase_order_items, users, shop, medicines, suppliers, customers, purchases, batches, sales, sale_items, sale_returns, sale_return_items,
+  await db.execute(sql`truncate gst_changes, held_bills, purchase_orders, purchase_order_items, users, shop, medicines, suppliers, customers, purchases, batches, sales, sale_items, sale_returns, sale_return_items,
     purchase_returns, purchase_return_items, payments, stock_movements, counters restart identity cascade`)
   await db.execute(sql`insert into users (username, name, password_hash, role) values ('t', 'Tester', '00:00', 'owner')`)
   await setShop()
@@ -408,4 +409,75 @@ it('keeps the reason, and never resells what is unsafe', async () => {
   expect(customers_.rows.map((r) => [r[5], r[6]])).toEqual([['Damaged or leaking: wet strip', 2], ['Too many given', 2]])
   expect(suppliers_.rows.map((r) => [r[5], r[6]])).toEqual([['Near expiry', 3]])
   expect(off.rows.map((r) => [r[3], r[4]])).toEqual([[`Damaged or leaking: wet strip (returned on ${sale.invoiceNo})`, 2]])
+})
+
+describe('changing GST rates', () => {
+  const change = (o = {}, on = ctx) => changeRate(db, on, { fromBps: 500, toBps: 1200, hsn: '', name: '', except: [], adjustPrices: false, startsOn: NOW, note: '', ...o })
+  const rates = async () => (await db.select().from(medicineTable).orderBy(medicineTable.id)).map((m) => m.taxBps)
+  const prices = async () => (await db.select().from(batches).orderBy(batches.id)).map((b) => b.packPrice)
+  const add = async (name: string, o = {}) => saveMedicine(db, { name, hsn: '3004', taxBps: 500, schedule: 'none', unitsPerPack: 10, reorderLevel: 0, ...o })
+
+  it('uses the new rate on new bills and leaves old ones alone', async () => {
+    const m = await add('A')
+    await receive([{ medicineId: m.id, packs: 5 }])
+    const before = await sell([{ medicineId: m.id, quantity: 10 }], 2100)
+    await change()
+    const after = await sell([{ medicineId: m.id, quantity: 10 }], 2100)
+    expect([before.tax, after.tax]).toEqual([100, 226]) // 21.00 with 5% and with 12% inside
+    expect((await getSale(db, before.id))!.items[0].item).toMatchObject({ taxBps: 500, tax: 100 })
+    const credit = await returnSale(db, ctx, { saleId: before.id, refundMethod: 'cash', resellable: true, reason: 'Not needed any more', items: [{ saleItemId: 1, quantity: 10 }] })
+    expect(credit.tax).toBe(100)
+  })
+  it('changes only what was picked, and can be undone', async () => {
+    await add('A'); await add('B', { hsn: '30049099' }); await add('C', { hsn: '3005' }); await add('D', { taxBps: 1800 })
+    const { id } = await change({ hsn: '3004', except: [1] })
+    expect(await rates()).toEqual([500, 1200, 500, 1800])
+    await expect(change({ hsn: '9999' })).rejects.toThrow('No medicine')
+    await undoRateChange(db, id)
+    expect(await rates()).toEqual([500, 500, 500, 1800])
+    await expect(undoRateChange(db, id)).rejects.toThrow('cannot be undone')
+  })
+  it('does not undo what was changed again later', async () => {
+    const a = await add('A'); await add('B')
+    const { id } = await change()
+    await saveMedicine(db, { name: 'A', hsn: '3004', taxBps: 1800, schedule: 'none', unitsPerPack: 10, reorderLevel: 0 }, a.id)
+    await undoRateChange(db, id)
+    expect(await rates()).toEqual([1800, 500])
+  })
+  it('moves selling prices with the tax, never above MRP, and puts them back', async () => {
+    const m = await add('A')
+    await receive([{ medicineId: m.id, packs: 1, packPrice: 1050 }, { medicineId: m.id, packs: 1, batchNo: 'C' }])
+    const [low, top] = await prices()
+    const { id } = await change({ adjustPrices: true })
+    expect(await prices()).toEqual([1120, top]) // 10.50 is 10 + 5%, so 11.20. The other is already at its MRP.
+    await undoRateChange(db, id)
+    expect(await prices()).toEqual([low, top])
+    await change({ toBps: 0, adjustPrices: true })
+    expect(await prices()).toEqual([1000, Math.round(top / 1.05)])
+  })
+  it('waits for its date, then starts once even if two people arrive together', async () => {
+    await add('A')
+    await change({ startsOn: '2029-07-01' })
+    await add('Added later')
+    await applyDueRates(db, '2029-06-30')
+    expect(await rates()).toEqual([500, 500])
+    await Promise.all([applyDueRates(db, '2029-07-02'), applyDueRates(db, '2029-07-02')])
+    expect(await rates()).toEqual([1200, 1200])
+    await expect(cancelRateChange(db, 1)).rejects.toThrow('already started')
+    await change({ fromBps: 1200, toBps: 0, startsOn: '2029-08-01' })
+    await cancelRateChange(db, 2)
+    await applyDueRates(db, '2029-08-02')
+    expect(await rates()).toEqual([1200, 1200])
+    await expect(change({ fromBps: 1200, toBps: 500, startsOn: '2029-06-01' })).rejects.toThrow('has passed')
+  })
+  it('keeps the list of rates', async () => {
+    await expect(add('A', { taxBps: 1250 })).rejects.toThrow('12.5% is not one of your GST rates')
+    await addRate(db, 1250); await addRate(db, 1250)
+    expect((await getShop(db))!.gstRates).toEqual([0, 500, 1250, 1800, 4000])
+    await add('A', { taxBps: 1250 })
+    await expect(removeRate(db, 1250)).rejects.toThrow('still at 12.5%')
+    await removeRate(db, 4000)
+    await setShop() // Saving the shop details must not reset the list
+    expect((await getShop(db))!.gstRates).toEqual([0, 500, 1250, 1800])
+  })
 })

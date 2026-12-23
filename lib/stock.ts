@@ -7,7 +7,7 @@ import {
   saleItems, saleReturnItems, saleReturns, sales, shop, stockMovements, suppliers, users,
 } from './db/schema'
 import { pgCode, UserError } from './errors'
-import { isGstin, isGstRate } from './gst'
+import { GST_RATES, isGstin, showRate } from './gst'
 import { roundToRupee } from './money'
 import { isInterState, pricePurchaseLine } from './purchase-math'
 import { customerReason } from './reasons'
@@ -26,7 +26,8 @@ export const day = z.string().refine(isDay, 'Enter a valid date')
 const rack = text.max(40).toUpperCase().nullish().transform((v) => v || null)
 const count = z.number().int('Use whole numbers').positive('Must be above zero').max(1_000_000)
 export const amount = z.number().int().min(0).max(10_000_000_00)
-const rate = z.number().refine(isGstRate, 'Choose a GST rate')
+/** Checked against the shop's list when saving. */
+const rate = z.number('Choose a GST rate').int().min(0).max(10_000)
 const hsn = text.regex(/^\d{4}(\d{2}){0,2}$/, 'HSN must be 4, 6 or 8 digits')
 const phone = text.regex(/^\d{10}$/, 'Phone must be 10 digits')
 
@@ -37,6 +38,13 @@ async function needShop(db: Db | Tx) {
   const s = await getShop(db)
   if (!s) throw new UserError('Fill in the shop details first.')
   return s
+}
+
+/** Refuses a rate that is not on the shop's list, which staff keep on the GST rates page. */
+async function checkRates(db: Db | Tx, rates: number[]) {
+  const known = (await getShop(db))?.gstRates ?? GST_RATES
+  const odd = rates.find((r) => !known.includes(r))
+  if (odd !== undefined) throw new UserError(`${showRate(odd)} is not one of your GST rates. Add it on the GST rates page first.`)
 }
 
 /** Next number in a series that restarts each financial year, e.g. "AP/26-27/000001". */
@@ -79,6 +87,7 @@ export const medicineInput = z.object({
 
 export async function saveMedicine(db: Db, raw: z.input<typeof medicineInput>, id?: number) {
   const input = medicineInput.parse(raw)
+  await checkRates(db, [input.taxBps])
   try {
     const [row] = id === undefined
       ? await db.insert(medicines).values(input).returning()
@@ -135,6 +144,7 @@ export async function receivePurchase(db: Db, ctx: Context, raw: z.input<typeof 
   try {
     return await db.transaction(async (tx) => {
       const us = await needShop(tx)
+      await checkRates(tx, input.lines.map((l) => l.taxBps))
       const [supplier] = await tx.select().from(suppliers).where(eq(suppliers.id, input.supplierId))
       if (!supplier) throw new UserError('Choose a supplier.')
       if (!supplier.gstin && input.lines.some((l) => l.taxBps > 0)) {
@@ -288,6 +298,7 @@ export async function importOpeningStock(db: Db, ctx: Context, raw: z.input<type
   const rows = z.array(openingRow).min(1).max(20_000).parse(raw)
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('opening-stock', 0))`)
+    await checkRates(tx, rows.map((r) => r.taxBps))
     const all = await tx.select().from(medicines)
     const known = new Map(all.map((m) => [m.name.toLowerCase(), m]))
     const barcodes = new Map(all.flatMap((m) => (m.barcode ? [[m.barcode, m.name.toLowerCase()] as const] : [])))
@@ -491,7 +502,7 @@ export async function returnSale(db: Db, ctx: Context, raw: z.input<typeof saleR
 
 // ---------- Lookups ----------
 
-const contains = (q: string) => `%${q.replace(/[\\%_]/g, '\\$&')}%`
+export const contains = (q: string) => `%${q.replace(/[\\%_]/g, '\\$&')}%`
 
 /** Medicines matching a name or exact barcode, with the batches that can be sold today. */
 export async function searchSellable(db: Db, query: string, today: string) {

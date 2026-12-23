@@ -3,7 +3,7 @@
 import { useState, useTransition } from 'react'
 import { Message } from '@/components/action-form'
 import { parseExpiry } from '@/lib/dates'
-import { GST_RATES, showRate } from '@/lib/gst'
+import { showRate } from '@/lib/gst'
 import { parseMoney, showMoney } from '@/lib/money'
 import { isInterState, pricePurchaseLine } from '@/lib/purchase-math'
 import { receivePurchaseAction } from '../actions'
@@ -30,8 +30,8 @@ function read(l: Line, medicines: Medicine[]) {
 
 export interface FromOrder { id: number; orderNo: string; supplierId: number; lines: { medicine: string; packs: number; taxBps: number }[] }
 
-export function PurchaseForm({ medicines, suppliers, shopGstin, today, racks, order }: {
-  medicines: Medicine[]; suppliers: { id: number; name: string; gstin: string | null }[]; shopGstin: string | null; today: string; racks: string[]; order?: FromOrder
+export function PurchaseForm({ medicines, suppliers, shopGstin, today, racks, rates, order }: {
+  medicines: Medicine[]; suppliers: { id: number; name: string; gstin: string | null }[]; shopGstin: string | null; today: string; racks: string[]; rates: number[]; order?: FromOrder
 }) {
   const [head, setHead] = useState({ supplierId: order ? String(order.supplierId) : '', supplierInvoiceNo: '', invoiceDate: today, printedTotal: '' })
   const [lines, setLines] = useState<Line[]>(() => order?.lines.map((l) => ({ ...blank(), medicine: l.medicine, packs: String(l.packs), taxBps: String(l.taxBps), rack: medicines.find((m) => m.name === l.medicine)?.rack ?? '' })) ?? [blank()])
@@ -101,7 +101,7 @@ export function PurchaseForm({ medicines, suppliers, shopGstin, today, racks, or
           {input(l, 'freePacks', 'Free packs', { type: 'number', min: 0 })}
           {input(l, 'rate', 'Rate/pack (₹)', { required: true, inputMode: 'decimal' })}
           {input(l, 'discount', 'Discount %', { type: 'number', min: 0, max: 100, step: 0.01 })}
-          <label>GST<select value={l.taxBps} onChange={(e) => set(l.key, { taxBps: e.target.value })}>{GST_RATES.map((r) => <option key={r} value={r}>{showRate(r)}</option>)}</select></label>
+          <label>GST<select value={l.taxBps} onChange={(e) => set(l.key, { taxBps: e.target.value })}>{rates.map((r) => <option key={r} value={r}>{showRate(r)}</option>)}</select></label>
           {input(l, 'mrp', 'MRP/pack (₹)', { required: true, inputMode: 'decimal' })}
           {input(l, 'price', 'Sell at (₹)', { inputMode: 'decimal', placeholder: 'MRP' })}
           {input(l, 'rack', 'Rack or row', { list: 'racks', placeholder: 'A1' })}

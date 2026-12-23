@@ -1,4 +1,5 @@
 import { parseExpiry } from './dates'
+import { GST_RATES, parseRate } from './gst'
 import { parseMoney } from './money'
 import { openingRow } from './stock'
 import type { z } from 'zod'
@@ -28,7 +29,7 @@ export function parseCsv(text: string): string[][] {
 }
 
 /** Turns a spreadsheet of stock into rows, or a list of what to fix. */
-export function parseImport(text: string) {
+export function parseImport(text: string, rates = GST_RATES) {
   const [head, ...body] = parseCsv(text)
   const names = head.map((h) => h.toLowerCase().replace(/\s+/g, '_'))
   const missing = IMPORT_COLUMNS.filter((c) => !OPTIONAL.includes(c) && !names.includes(c))
@@ -45,8 +46,8 @@ export function parseImport(text: string) {
       if (v === null) say(`${c} must be an amount like 22.75`)
       return v ?? 0
     }
-    const taxBps = Math.round(Number(get('gst').replace('%', '') || NaN) * 100)
-    if (![0, 500, 1800, 4000].includes(taxBps)) say('gst must be 0, 5, 18 or 40')
+    const taxBps = parseRate(get('gst')) ?? -1
+    if (!rates.includes(taxBps)) say(`gst must be one of ${rates.map((r) => r / 100).join(', ')}. Add others on the GST rates page`)
     const schedule = (get('schedule') || 'none').toUpperCase().replace('NONE', 'none')
     if (!['none', 'H', 'H1', 'X'].includes(schedule)) say('schedule must be H, H1, X or empty')
     // Excel turns long barcodes into 8.90E+12, which loses the last digits.

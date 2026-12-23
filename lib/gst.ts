@@ -1,7 +1,12 @@
-/** Slabs in force since 22 September 2025, in basis points. */
-export const GST_RATES = [0, 500, 1800, 4000] as const
-export type GstRate = (typeof GST_RATES)[number]
-export const isGstRate = (n: number): n is GstRate => (GST_RATES as readonly number[]).includes(n)
+/** Slabs in force since 22 September 2025, in basis points. A shop starts with these and can change them on the GST rates page. */
+export const GST_RATES = [0, 500, 1800, 4000]
+/** "12.5" or "12.5%" -> 1250. Returns null for anything that is not a rate up to 100%. */
+export function parseRate(text: string) {
+  const t = text.trim().replace(/\s*%$/, '')
+  if (!/^\d{1,3}(\.\d{1,2})?$/.test(t)) return null
+  const bps = Math.round(Number(t) * 100)
+  return bps <= 10_000 ? bps : null
+}
 export const showRate = (bps: number) => `${bps / 100}%`
 
 /** Tax inside a price that already includes it (MRP pricing). CGST and SGST are always equal. */

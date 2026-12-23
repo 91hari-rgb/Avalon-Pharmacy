@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { billPages, debitNotePages, PAGE_LINES, wrap, type BillText } from '@/lib/bill-text'
 import { financialYear, isDay, parseExpiry, today } from '@/lib/dates'
-import { isGstin, taxInside, taxOnTop } from '@/lib/gst'
+import { isGstin, parseRate, taxInside, taxOnTop } from '@/lib/gst'
 import { parseImport } from '@/lib/import'
 import { parseMoney } from '@/lib/money'
 import { displayRows, toCsv } from '@/lib/reports'
@@ -165,3 +165,5 @@ it.each([110, 96])('fits debit notes on the paper at %i columns, and prints ever
     expect(all.match(/TOTAL Rs/g)).toHaveLength(1)
   }
 })
+
+it.each([['5', 500], ['12.5 %', 1250], ['0.25', 25], ['100', 10000], ['101', null], ['-5', null], ['', null], ['5.125', null]])('reads GST rate %s', (text, bps) => expect(parseRate(text)).toBe(bps))

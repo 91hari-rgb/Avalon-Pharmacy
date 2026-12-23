@@ -7,16 +7,18 @@ import { ZodError, type z } from 'zod'
 import { addSupplier, customerByPhone, recordPayment, saveShop, type shopInput } from '@/lib/accounts'
 import { addUser, allowed, setActive, setPassword, signIn, signOut, type Role, type User } from '@/lib/auth'
 import { showMoney, parseMoney } from '@/lib/money'
-import { today } from '@/lib/dates'
+import { showDay, today } from '@/lib/dates'
 import { getDb } from '@/lib/db'
 import { UserError } from '@/lib/errors'
+import { parseRate } from '@/lib/gst'
+import { addRate, applyDueRates, cancelRateChange, changeRate, removeRate, undoRateChange, type rateChangeInput } from '@/lib/gst-changes'
 import { discardBill, holdBill, openHeldBill, type heldInput } from '@/lib/held'
 import { parseImport } from '@/lib/import'
 import { cancelOrder, createOrder, type orderInput } from '@/lib/orders'
 import { COOKIE, currentUser } from '@/lib/session'
 import { debitNotePath } from '@/lib/reasons'
 import {
-  adjustStock, importOpeningStock, placeBatch, receivePurchase, recordSale, returnSale, returnToSupplier, saveMedicine, searchSellable, sellableByIds,
+  adjustStock, getShop, importOpeningStock, placeBatch, receivePurchase, recordSale, returnSale, returnToSupplier, saveMedicine, searchSellable, sellableByIds,
   type adjustmentInput, type Context, type placeInput, type purchaseInput, type purchaseReturnInput, type saleInput, type saleReturnInput, type SellableMedicine,
 } from '@/lib/stock'
 
@@ -44,6 +46,7 @@ async function need(role: Role): Promise<User> {
 }
 const as = <T>(role: Role, work: (ctx: Context, user: User) => Promise<T>) => attempt(async () => {
   const user = await need(role)
+  await applyDueRates(getDb(), today())
   return work({ userId: user.id, today: today() }, user)
 })
 
@@ -109,11 +112,38 @@ export async function setPasswordAction(f: FormData) {
 }
 export async function importAction(csv: string) {
   return as('owner', async (ctx) => {
-    const { rows, errors } = parseImport(String(csv))
+    const { rows, errors } = parseImport(String(csv), (await getShop(getDb()))?.gstRates)
     if (errors.length) throw new UserError(`Nothing was imported. Fix these first:\n${errors.slice(0, 20).join('\n')}${errors.length > 20 ? `\n…and ${errors.length - 20} more` : ''}`)
     const r = await importOpeningStock(getDb(), ctx, rows)
     return `Imported ${r.batches} batches and added ${r.medicines} new medicines.`
   })
+}
+
+// ---------- GST rates ----------
+
+export async function changeRateAction(input: z.input<typeof rateChangeInput>) {
+  return as('pharmacist', async (ctx) => {
+    const r = await changeRate(getDb(), ctx, input)
+    const what = `${r.count} medicine${r.count === 1 ? '' : 's'}`
+    return r.applied ? `GST changed for ${what}. New bills use the new rate.` : `Planned for ${what}. The rate will change by itself on ${showDay(input.startsOn)}.`
+  })
+}
+export async function cancelRateChangeAction(f: FormData) {
+  return as('pharmacist', async () => { await cancelRateChange(getDb(), Number(field(f, 'id'))); return 'Cancelled.' })
+}
+export async function undoRateChangeAction(f: FormData) {
+  return as('pharmacist', async () => { await undoRateChange(getDb(), Number(field(f, 'id'))); return 'Undone.' })
+}
+export async function addRateAction(f: FormData) {
+  return as('pharmacist', async () => {
+    const bps = parseRate(field(f, 'percent'))
+    if (bps === null) throw new UserError('Enter the rate as a number, such as 5 or 12.5.')
+    await addRate(getDb(), bps)
+    return 'Added.'
+  })
+}
+export async function removeRateAction(f: FormData) {
+  return as('pharmacist', async () => { await removeRate(getDb(), Number(field(f, 'bps'))); return 'Removed.' })
 }
 
 // ---------- Stock and purchases ----------

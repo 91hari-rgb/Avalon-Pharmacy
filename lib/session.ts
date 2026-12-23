@@ -4,6 +4,8 @@ import { cache } from 'react'
 import { allowed, userForToken, type Role } from './auth'
 import { getDb } from './db'
 import { users } from './db/schema'
+import { today } from './dates'
+import { applyDueRates } from './gst-changes'
 import { getShop } from './stock'
 
 export const COOKIE = 'avalon_session'
@@ -18,6 +20,7 @@ export async function pageUser(role: Role = 'cashier') {
   const user = await currentUser()
   if (!user) redirect((await getDb().select({ id: users.id }).from(users).limit(1)).length ? '/login' : '/setup')
   if (!allowed(user, role)) redirect('/pos')
+  await applyDueRates(getDb(), today())
   return user
 }
 

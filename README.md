@@ -15,6 +15,7 @@ Billing, purchases, stock, GST and accounts for a retail pharmacy in Kerala.
 | Stock | By batch, expiry and place (rack or row, and how much is in the store room), reorder list, write-offs, count corrections, history of every change |
 | Accounts | What customers owe, what you owe suppliers, payments |
 | Reports | Day book, sales, purchases, profit, GST summary, GSTR-1 details, H1/X register, stock value, slow-moving stock, expiry. All download for Excel |
+| GST rates | Add a rate, or move many medicines to a new one, now or from a set date. Selling prices can follow. Can be undone |
 | Logins | Owner (everything), pharmacist (no profit, GST returns or settings), cashier (bills only) |
 
 ## Install
@@ -96,6 +97,7 @@ Settings has a stock import. It takes a CSV with one row per batch, and tells yo
 - Bill numbers restart each April, for example `AP/26-27/000001`. Saved bills cannot be edited; use a return.
 - Sales take stock from the shelf first, then the store room. To move stock, tick the batch on the Stock page.
 - Medicine a customer returns as expired, damaged, recalled, or after side effects or a quality complaint is always written off, never put back on sale.
+- Changing a GST rate never alters saved bills, purchases or returns. A planned change starts by itself on its date.
 - A held bill does not reserve stock, and stays held until it is charged or discarded.
 - Order suggestions use average sales over the last 30 days, less stock in date and packs already on order.
 - An order closes when its invoice is entered. Anything short is suggested again next time.
