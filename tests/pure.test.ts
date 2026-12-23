@@ -5,6 +5,7 @@ import { isGstin, taxInside, taxOnTop } from '@/lib/gst'
 import { parseImport } from '@/lib/import'
 import { parseMoney } from '@/lib/money'
 import { displayRows, toCsv } from '@/lib/reports'
+import { readScanQuantity } from '@/lib/scan'
 import { allocate, priceSale, type SellableBatch } from '@/lib/sale-math'
 
 const batch = (o: Partial<SellableBatch>): SellableBatch =>
@@ -118,4 +119,23 @@ describe('dot matrix bill', () => {
     expect(wrap('ABCDEFGH', 3)).toEqual(['ABC', 'DEF', 'GH'])
     expect(wrap('', 5)).toEqual([''])
   })
+})
+
+describe('scanning while the quantity box has the cursor', () => {
+  const code = '8901234567894'
+  it.each([
+    ['12', code, '1', { kind: 'quantity' }],
+    [code, code, '1', { kind: 'again', quantity: '2' }],
+    [`5${code}`, code, '1', { kind: 'again', quantity: '6' }],
+    ['8909999999999', code, '3', { kind: 'other', quantity: '3' }],
+    ['ABC-1', '', '1', { kind: 'other', quantity: '1' }],
+    ['', code, '1', { kind: 'other', quantity: '1' }],
+    ['4711', '4711', '2', { kind: 'again', quantity: '3' }],
+  ] as const)('reads %s', (text, barcode, before, expected) => expect(readScanQuantity(text, barcode, before)).toEqual(expected))
+})
+
+it('imports barcodes, and spots ones Excel has shortened', () => {
+  const file = (code: string) => `name,hsn,gst,units_per_pack,batch,expiry,units,cost,mrp,barcode\nA,3004,5,10,B,06/27,1,1,1,${code}`
+  expect(parseImport(file('8901234567894')).rows[0].barcode).toBe('8901234567894')
+  expect(parseImport(file('8.90123E+12')).errors[0]).toContain('shortened')
 })

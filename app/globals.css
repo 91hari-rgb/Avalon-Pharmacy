@@ -52,6 +52,12 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .results li[aria-disabled='true'] { color: var(--muted); cursor: default; }
 .held { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; }
 .held li { display: flex; gap: 6px; }
+.scan { border: 2px solid var(--accent); }
+.scan h2 { font-size: 20px; margin: 0; }
+.scan p { margin: 4px 0; }
+.scan dl { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0; }
+.scan dt { font-size: 13px; color: var(--muted); }
+.scan dd { margin: 0; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .checkout { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 16px; }
 .total { font-size: 32px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
 .report-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }

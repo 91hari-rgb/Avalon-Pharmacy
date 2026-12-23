@@ -8,7 +8,7 @@ Billing, purchases, stock, GST and accounts for a retail pharmacy in Kerala.
 
 | Area | Included |
 | --- | --- |
-| Billing | Keyboard or barcode, loose tablets, soonest expiry sold first, discount, cash/UPI/card/credit, printable GST bill. Hold a bill (F9) to serve someone else |
+| Billing | Keyboard, or scan to see details, stock and price before adding. Loose tablets, soonest expiry sold first, discount, cash/UPI/card/credit, printable GST bill. Hold a bill (F9) to serve someone else |
 | Returns | Customer returns with credit notes, supplier returns with debit notes |
 | Orders | Suggested from recent sales, stock and reorder level; printable; become the purchase entry when goods arrive |
 | Purchases | Free packs, trade discount, CGST/SGST or IGST, check against the printed total |
@@ -85,7 +85,7 @@ This writes a file to `backups/`. Copy it to a pen drive or another computer, be
 
 ## Moving from other software
 
-Settings has a stock import. It takes a CSV with one row per batch, and tells you which rows to fix. Enter what you owe each supplier as you add them.
+Settings has a stock import. It takes a CSV with one row per batch, and tells you which rows to fix. Include barcodes if your old software has them, so scanning works straight away. Enter what you owe each supplier as you add them.
 
 ## How it calculates
 

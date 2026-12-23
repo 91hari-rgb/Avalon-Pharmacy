@@ -3,8 +3,8 @@ import { parseMoney } from './money'
 import { openingRow } from './stock'
 import type { z } from 'zod'
 
-export const IMPORT_COLUMNS = ['name', 'manufacturer', 'hsn', 'gst', 'schedule', 'units_per_pack', 'batch', 'expiry', 'units', 'cost', 'mrp', 'price'] as const
-const OPTIONAL = ['manufacturer', 'schedule', 'price']
+export const IMPORT_COLUMNS = ['name', 'manufacturer', 'hsn', 'gst', 'schedule', 'barcode', 'units_per_pack', 'batch', 'expiry', 'units', 'cost', 'mrp', 'price'] as const
+const OPTIONAL = ['manufacturer', 'schedule', 'barcode', 'price']
 
 export function parseCsv(text: string): string[][] {
   const rows: string[][] = [[]]
@@ -49,10 +49,12 @@ export function parseImport(text: string) {
     if (![0, 500, 1800, 4000].includes(taxBps)) say('gst must be 0, 5, 18 or 40')
     const schedule = (get('schedule') || 'none').toUpperCase().replace('NONE', 'none')
     if (!['none', 'H', 'H1', 'X'].includes(schedule)) say('schedule must be H, H1, X or empty')
+    // Excel turns long barcodes into 8.90E+12, which loses the last digits.
+    if (/^\d+(\.\d+)?e\+?\d+$/i.test(get('barcode'))) say('Excel has shortened the barcode. Format that column as Number with no decimals, then save again')
     const expiryDate = parseExpiry(get('expiry'))
     if (!expiryDate) say('expiry must look like 06/27')
     const row = {
-      name: get('name'), manufacturer: get('manufacturer'), hsn: get('hsn'), taxBps, schedule: schedule as 'none',
+      name: get('name'), manufacturer: get('manufacturer'), hsn: get('hsn'), taxBps, schedule: schedule as 'none', barcode: get('barcode'),
       unitsPerPack: Number(get('units_per_pack')), batchNo: get('batch'), expiryDate: expiryDate ?? '2000-01-01', units: Number(get('units')),
       packCost: money('cost'), packMrp: money('mrp'), packPrice: money('price', get('price') || get('mrp')),
     }

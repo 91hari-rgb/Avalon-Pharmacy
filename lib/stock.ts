@@ -223,7 +223,7 @@ export async function adjustStock(db: Db, ctx: Context, raw: z.input<typeof adju
 
 // ---------- Opening stock ----------
 
-export const openingRow = medicineInput.omit({ genericName: true, barcode: true, rack: true, reorderLevel: true }).extend({
+export const openingRow = medicineInput.omit({ genericName: true, rack: true, reorderLevel: true }).extend({
   batchNo: text.min(1, 'batch is missing').max(50),
   expiryDate: day,
   units: count,
@@ -237,16 +237,27 @@ export async function importOpeningStock(db: Db, ctx: Context, raw: z.input<type
   const rows = z.array(openingRow).min(1).max(20_000).parse(raw)
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('opening-stock', 0))`)
-    const known = new Map((await tx.select().from(medicines)).map((m) => [m.name.toLowerCase(), m]))
+    const all = await tx.select().from(medicines)
+    const known = new Map(all.map((m) => [m.name.toLowerCase(), m]))
+    const barcodes = new Map(all.flatMap((m) => (m.barcode ? [[m.barcode, m.name.toLowerCase()] as const] : [])))
     const seen = new Set((await tx.select({ m: batches.medicineId, b: batches.batchNo, e: batches.expiryDate }).from(batches))
       .map((b) => `${b.m}|${b.b}|${b.e}`))
     let added = 0
     for (const [i, r] of rows.entries()) {
       if (r.packPrice > r.packMrp) throw new UserError(`Row ${i + 2}: selling price is above the MRP.`)
       let medicine = known.get(r.name.toLowerCase())
+      if (r.barcode) {
+        const owner = barcodes.get(r.barcode)
+        if (owner !== undefined && owner !== r.name.toLowerCase()) throw new UserError(`Row ${i + 2}: barcode ${r.barcode} already belongs to another medicine. Nothing was imported.`)
+        barcodes.set(r.barcode, r.name.toLowerCase())
+        if (medicine && !medicine.barcode) {
+          await tx.update(medicines).set({ barcode: r.barcode }).where(eq(medicines.id, medicine.id))
+          medicine.barcode = r.barcode
+        }
+      }
       if (!medicine) {
         [medicine] = await tx.insert(medicines).values({
-          name: r.name, manufacturer: r.manufacturer, hsn: r.hsn, taxBps: r.taxBps, schedule: r.schedule,
+          name: r.name, manufacturer: r.manufacturer, hsn: r.hsn, taxBps: r.taxBps, schedule: r.schedule, barcode: r.barcode,
           unitsPerPack: r.unitsPerPack, reorderLevel: 0,
         }).returning()
         known.set(r.name.toLowerCase(), medicine)
