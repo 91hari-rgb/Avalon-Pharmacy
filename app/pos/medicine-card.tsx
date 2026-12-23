@@ -9,8 +9,8 @@ import { readScanQuantity } from '@/lib/scan'
 import { allocate, priceSale } from '@/lib/sale-math'
 import type { SellableMedicine } from '@/lib/stock'
 
-/** What a scan found. Nothing goes on the bill until the user adds it. */
-export function ScanCard({ medicine: m, onBill, today, onAdd, onCancel }: {
+/** Details of the medicine just scanned or picked. Nothing goes on the bill until the user adds it. */
+export function MedicineCard({ medicine: m, onBill, today, onAdd, onCancel }: {
   medicine: SellableMedicine; onBill: number; today: string; onAdd: (quantity: number) => void; onCancel: () => void
 }) {
   const [text, setText] = useState('1')
@@ -50,19 +50,19 @@ export function ScanCard({ medicine: m, onBill, today, onAdd, onCancel }: {
     }
     settled.current = read.quantity
     setText(read.quantity)
-    setMessage(read.kind === 'again' ? '' : `Add or cancel ${m.name} before scanning the next medicine.`)
+    setMessage(read.kind === 'again' ? '' : `Add or cancel ${m.name} before the next medicine.`)
     requestAnimationFrame(() => input.current?.select())
   }
 
   return (
-    <section className="card scan" aria-label="Scanned medicine" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onCancel() } }}>
+    <section className="card scan" aria-label="Chosen medicine" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onCancel() } }}>
       <div className="bill-head">
         <div>
           <h2>{m.name}{m.schedule !== 'none' && <span className="warn"> Schedule {m.schedule}, prescription needed</span>}</h2>
           <p className="muted">{[m.genericName, m.manufacturer, m.rack && `Rack ${m.rack}`, `${m.unitsPerPack} per pack`, `GST ${showRate(m.taxBps)}`].filter(Boolean).join(', ')}</p>
         </div>
         <dl>
-          <div><dt>Stock left</dt><dd className={stock ? undefined : 'bad'}>{stock ? `${stock} units` : 'None in date'}</dd></div>
+          <div><dt>{stock ? 'In stock' : 'Availability'}</dt><dd className={stock ? undefined : 'bad'}>{stock ? `${stock} units left` : 'Out of stock'}</dd></div>
           {batches[0] && <div><dt>Price per pack</dt><dd>{showMoney(batches[0].packPrice)}</dd></div>}
           {batches[0] && batches[0].unitsPerPack > 1 && <div><dt>Price per unit</dt><dd>{showMoney(Math.round(batches[0].packPrice / batches[0].unitsPerPack))}</dd></div>}
         </dl>

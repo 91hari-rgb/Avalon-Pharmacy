@@ -8,7 +8,7 @@ import { showRate } from '@/lib/gst'
 import { parseMoney, showMoney } from '@/lib/money'
 import { allocate, priceSale } from '@/lib/sale-math'
 import type { SellableMedicine } from '@/lib/stock'
-import { ScanCard } from './scan-card'
+import { MedicineCard } from './medicine-card'
 import { customerAction, discardHeldAction, holdAction, openHeldAction, recordSaleAction, refreshAction, searchAction } from '../actions'
 
 interface Line { medicine: SellableMedicine; quantity: string }
@@ -51,8 +51,8 @@ export function Till({ today, held }: { today: string; held: HeldSummary[] }) {
   const [results, setResults] = useState<SellableMedicine[] | null>(null)
   const [selected, setSelected] = useState(0)
   const [lines, setLines] = useState<Line[]>([])
-  /** A scanned medicine waiting for Add or Cancel. */
-  const [scanned, setScanned] = useState<SellableMedicine | null>(null)
+  /** The medicine just scanned or picked, waiting for Add or Cancel. */
+  const [chosen, setChosen] = useState<SellableMedicine | null>(null)
   const [discount, setDiscount] = useState('')
   const [people, setPeople] = useState(NO_PEOPLE)
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'upi' | 'card' | 'credit'>('cash')
@@ -62,7 +62,6 @@ export function Till({ today, held }: { today: string; held: HeldSummary[] }) {
   const [opened, setOpened] = useState('')
   // Same id for every retry of this bill, so it can only be charged once.
   const requestId = useRef('')
-  const justAdded = useRef<number | null>(null)
 
   useEffect(() => {
     if (!query.trim()) return setResults(null)
@@ -84,38 +83,26 @@ export function Till({ today, held }: { today: string; held: HeldSummary[] }) {
   }, [query])
 
   function show(medicine: SellableMedicine) {
-    setScanned(medicine)
+    setChosen(medicine)
     setQuery('')
     setResults(null)
     setError('')
   }
-  function closeScan(quantity?: number) {
-    const medicine = scanned
+  function closeCard(quantity?: number) {
+    const medicine = chosen
     if (medicine && quantity) {
       setLines((ls) => ls.some((l) => l.medicine.id === medicine.id)
         ? ls.map((l) => (l.medicine.id === medicine.id ? { medicine, quantity: String(Number(l.quantity) + quantity) } : l))
         : [...ls, { medicine, quantity: String(quantity) }])
     }
-    setScanned(null)
+    setChosen(null)
     // Ready for the next scan.
     requestAnimationFrame(() => search.current?.focus())
   }
 
-  function add(medicine: SellableMedicine) {
-    if (!inDate(medicine)) return setError(`${medicine.name} is out of stock.`)
-    setLines((ls) => ls.some((l) => l.medicine.id === medicine.id)
-      ? ls.map((l) => (l.medicine.id === medicine.id ? { medicine, quantity: String(Number(l.quantity) + 1) } : l))
-      : [...ls, { medicine, quantity: '1' }])
-    justAdded.current = medicine.id
-    setScanned(null)
-    setQuery('')
-    setResults(null)
-    setError('')
-  }
-
   async function onSearchKey(e: React.KeyboardEvent) {
     if (e.ctrlKey) return
-    if (e.key === 'Escape') return setScanned(null)
+    if (e.key === 'Escape') return setChosen(null)
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       const step = e.key === 'ArrowDown' ? 1 : -1
@@ -127,19 +114,17 @@ export function Till({ today, held }: { today: string; held: HeldSummary[] }) {
     const highlighted = results?.[selected]
     try {
       const found = await searchAction(typed)
-      const byBarcode = found.find((m) => m.barcode === typed)
-      if (byBarcode) return show(byBarcode)
-      const hit = found.find((m) => m.id === highlighted?.id) ?? (found.length === 1 ? found[0] : null)
-      if (hit) add(hit)
+      const hit = found.find((m) => m.barcode === typed) ?? found.find((m) => m.id === highlighted?.id) ?? (found.length === 1 ? found[0] : null)
+      if (hit) show(hit)
       else if (!found.length) setError(`Nothing matches “${typed}”. If you scanned it, add the barcode to the medicine on the Medicines page.`)
     } catch {
       setError('Search failed. Check the connection and try again.')
     }
   }
 
-  const onBill = Number(lines.find((l) => l.medicine.id === scanned?.id)?.quantity ?? 0) || 0
+  const onBill = Number(lines.find((l) => l.medicine.id === chosen?.id)?.quantity ?? 0) || 0
   /** True while Add or Cancel is awaited. With nothing left to add, the card is only information. */
-  const asking = !!scanned && inDate(scanned) > onBill
+  const asking = !!chosen && inDate(chosen) > onBill
 
   const { bill, problem } = preview(lines, discount, today)
   const strictest = lines.some((l) => ['H1', 'X'].includes(l.medicine.schedule)) ? 2 : lines.some((l) => l.medicine.schedule === 'H') ? 1 : 0
@@ -195,9 +180,9 @@ export function Till({ today, held }: { today: string; held: HeldSummary[] }) {
   }, [lines, discount, people, paymentMethod])
 
   const attempt = useCallback((work: () => Promise<unknown>) => {
-    if (asking) return setError(`Add or cancel ${scanned.name} first.`)
+    if (asking) return setError(`Add or cancel ${chosen.name} first.`)
     if (!pending) start(async () => { try { await work() } catch { setError('Could not reach the server. Try again.') } })
-  }, [pending, asking, scanned])
+  }, [pending, asking, chosen])
 
   const openHeld = (id: string) => attempt(async () => {
     if (!(await hold())) return
@@ -248,14 +233,14 @@ export function Till({ today, held }: { today: string; held: HeldSummary[] }) {
           <input ref={search} autoFocus disabled={asking} role="combobox" aria-expanded={!!results?.length} aria-controls="results" aria-activedescendant={results?.length ? `result-${selected}` : undefined}
             value={query} onChange={(e) => { setQuery(e.target.value); setError('') }} onKeyDown={onSearchKey} />
         </label>
-        {results?.length === 0 && <p className="muted">Nothing matches “{query}”.</p>}
+        {results?.length === 0 && !error && <p className="muted">Nothing matches “{query}”.</p>}
         {!!results?.length && (
           <ul className="results" id="results" role="listbox" aria-label="Matching medicines">
             {results.map((m, i) => (
-              <li key={m.id} id={`result-${i}`} role="option" aria-selected={i === selected} aria-disabled={!inDate(m)} onMouseEnter={() => setSelected(i)} onClick={() => add(m)}>
+              <li key={m.id} id={`result-${i}`} role="option" aria-selected={i === selected} onMouseEnter={() => setSelected(i)} onClick={() => show(m)}>
                 <span>{m.name} <span className="muted">{[m.genericName, m.manufacturer].filter(Boolean).join(', ')}</span></span>
                 <span className="muted">{m.rack && `Rack ${m.rack}`}</span>
-                <span>{inDate(m) ? `${inDate(m)} in stock, ${showMoney(nextBatch(m).packPrice)} a pack` : 'Out of stock'}</span>
+                <span className={inDate(m) ? undefined : 'bad'}>{inDate(m) ? `${inDate(m)} in stock, ${showMoney(nextBatch(m).packPrice)} a pack` : 'Out of stock'}</span>
               </li>
             ))}
           </ul>
@@ -263,13 +248,13 @@ export function Till({ today, held }: { today: string; held: HeldSummary[] }) {
         {error && <p className="bad" role="alert">{error}</p>}
       </section>
 
-      {scanned && (
-        <ScanCard key={scanned.id} medicine={scanned} today={today} onAdd={closeScan} onCancel={() => closeScan()}
+      {chosen && (
+        <MedicineCard key={chosen.id} medicine={chosen} today={today} onAdd={closeCard} onCancel={() => closeCard()}
           onBill={onBill} />
       )}
 
       {lines.length === 0 ? (
-        <p className="muted">Scan a barcode to see its stock and price, then add or cancel it. Or type a name, pick with the arrow keys and press Enter. Enter the number of tablets, then Enter again for the next medicine. Ctrl + Enter saves the bill. F9 holds it so you can serve someone else.</p>
+        <p className="muted">Scan a barcode, or type a name and pick it with the arrow keys and Enter. You will see its stock and price. Enter the number of tablets and press Enter to add it, or Esc to cancel. Ctrl + Enter saves the bill. F9 holds it so you can serve someone else.</p>
       ) : (
         <>
           <section className="card">
@@ -284,7 +269,6 @@ export function Till({ today, held }: { today: string; held: HeldSummary[] }) {
                       <td>{m.name}{m.schedule !== 'none' && <span className="warn"> Schedule {m.schedule}</span>}</td>
                       <td>
                         <input type="number" min="1" aria-label={`Units of ${m.name}`} value={l.quantity}
-                          ref={(el) => { if (el && justAdded.current === m.id) { justAdded.current = null; el.focus(); el.select() } }}
                           onChange={(e) => setLines(lines.map((x) => (x === l ? { ...l, quantity: e.target.value } : x)))}
                           onKeyDown={(e) => { if (e.key === 'Enter' && !e.ctrlKey) search.current?.focus() }} />{' '}
                         <span className="muted">{inPacks(Number(l.quantity), m.unitsPerPack)}</span>
