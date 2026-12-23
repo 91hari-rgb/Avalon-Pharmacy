@@ -1,42 +1,171 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
+import { cookies, headers } from 'next/headers'
+import { redirect } from 'next/navigation'
 import { ZodError, type z } from 'zod'
-import { today } from '@/lib/config'
+import { addSupplier, customerByPhone, recordPayment, saveShop, type shopInput } from '@/lib/accounts'
+import { addUser, allowed, setActive, setPassword, signIn, signOut, type Role, type User } from '@/lib/auth'
+import { showMoney, parseMoney } from '@/lib/money'
+import { today } from '@/lib/dates'
 import { getDb } from '@/lib/db'
-import { UserError } from '@/lib/sale-math'
+import { UserError } from '@/lib/errors'
+import { parseImport } from '@/lib/import'
+import { COOKIE, currentUser } from '@/lib/session'
 import {
-  addMedicine, adjustStock, receivePurchase, recordSale, searchSellable,
-  type adjustmentInput, type medicineInput, type purchaseInput, type saleInput,
+  adjustStock, importOpeningStock, receivePurchase, recordSale, returnSale, returnToSupplier, saveMedicine, searchSellable,
+  type adjustmentInput, type Context, type purchaseInput, type purchaseReturnInput, type saleInput, type saleReturnInput,
 } from '@/lib/stock'
 
-export type Result<T = null> = { ok: true; data: T } | { ok: false; message: string }
+export type Result<T = string> = { ok: true; data: T } | { ok: false; message: string }
 
-async function run<T>(work: () => Promise<T>): Promise<Result<T>> {
+async function attempt<T>(work: () => Promise<T>): Promise<Result<T>> {
   try {
     const data = await work()
     revalidatePath('/', 'layout')
     return { ok: true, data }
   } catch (e) {
     if (e instanceof UserError) return { ok: false, message: e.message }
-    if (e instanceof ZodError) return { ok: false, message: `${e.issues[0].message} (${e.issues[0].path.join(' ')})` }
+    if (e instanceof ZodError) return { ok: false, message: `${e.issues[0].message}.` }
     console.error(e)
     return { ok: false, message: 'Something went wrong and nothing was saved. Please try again.' }
   }
 }
 
-export async function addMedicineAction(input: z.input<typeof medicineInput>) {
-  return run(async () => { await addMedicine(getDb(), input); return null })
+/** Server actions can be called by anyone who can reach the app, so each one checks the role. */
+async function need(role: Role): Promise<User> {
+  const user = await currentUser()
+  if (!user) throw new UserError('You have been signed out. Sign in again.')
+  if (!allowed(user, role)) throw new UserError('Your login does not allow this. Ask the owner.')
+  return user
+}
+const as = <T>(role: Role, work: (ctx: Context, user: User) => Promise<T>) => attempt(async () => {
+  const user = await need(role)
+  return work({ userId: user.id, today: today() }, user)
+})
+
+const field = (f: FormData, name: string) => String(f.get(name) ?? '')
+function moneyField(f: FormData, name: string, label: string) {
+  const v = parseMoney(field(f, name) || '0')
+  if (v === null) throw new UserError(`${label} must be an amount like 1250.50.`)
+  return v
+}
+
+// ---------- Signing in ----------
+
+async function startSession(username: string, password: string) {
+  const { token, expiresAt } = await signIn(getDb(), username, password)
+  const https = (await headers()).get('x-forwarded-proto') === 'https'
+  ;(await cookies()).set(COOKIE, token, { httpOnly: true, sameSite: 'lax', secure: https, path: '/', expires: expiresAt })
+}
+export async function signInAction(f: FormData): Promise<Result> {
+  const r = await attempt(async () => { await startSession(field(f, 'username'), field(f, 'password')); return '' })
+  return r.ok ? redirect('/') : r
+}
+export async function signOutAction() {
+  const jar = await cookies()
+  const token = jar.get(COOKIE)?.value
+  if (token) await signOut(getDb(), token)
+  jar.delete(COOKIE)
+  revalidatePath('/', 'layout')
+  redirect('/login')
+}
+export async function setupOwnerAction(f: FormData): Promise<Result> {
+  const r = await attempt(async () => {
+    const [username, password] = [field(f, 'username'), field(f, 'password')]
+    await addUser(getDb(), { username, password, name: field(f, 'name'), role: 'owner' }, true)
+    await startSession(username, password)
+    return ''
+  })
+  return r.ok ? redirect('/setup') : r
+}
+
+// ---------- Settings ----------
+
+export async function saveShopAction(f: FormData) {
+  return as('owner', async () => {
+    await saveShop(getDb(), {
+      name: field(f, 'name'), address: field(f, 'address'), phone: field(f, 'phone'), gstin: field(f, 'gstin'), drugLicence: field(f, 'drugLicence'),
+      gstScheme: field(f, 'gstScheme') as z.input<typeof shopInput>['gstScheme'], invoicePrefix: field(f, 'invoicePrefix'),
+    })
+    return 'Shop details saved.'
+  })
+}
+export async function addUserAction(f: FormData) {
+  return as('owner', async () => {
+    const u = await addUser(getDb(), { username: field(f, 'username'), password: field(f, 'password'), name: field(f, 'name'), role: field(f, 'role') as Role })
+    return `${u.name} can now sign in as ${u.username}.`
+  })
+}
+export async function setActiveAction(f: FormData) {
+  return as('owner', async (_, me) => { await setActive(getDb(), me, Number(field(f, 'id')), field(f, 'active') === 'yes'); return 'Saved.' })
+}
+export async function setPasswordAction(f: FormData) {
+  return as('owner', async () => { await setPassword(getDb(), Number(field(f, 'id')), field(f, 'password')); return 'Password changed.' })
+}
+export async function importAction(csv: string) {
+  return as('owner', async (ctx) => {
+    const { rows, errors } = parseImport(String(csv))
+    if (errors.length) throw new UserError(`Nothing was imported. Fix these first:\n${errors.slice(0, 20).join('\n')}${errors.length > 20 ? `\n…and ${errors.length - 20} more` : ''}`)
+    const r = await importOpeningStock(getDb(), ctx, rows)
+    return `Imported ${r.batches} batches and added ${r.medicines} new medicines.`
+  })
+}
+
+// ---------- Stock and purchases ----------
+
+export async function saveMedicineAction(f: FormData) {
+  return as('pharmacist', async () => {
+    const id = field(f, 'id')
+    const m = await saveMedicine(getDb(), {
+      name: field(f, 'name'), genericName: field(f, 'genericName'), manufacturer: field(f, 'manufacturer'), barcode: field(f, 'barcode'), rack: field(f, 'rack'),
+      hsn: field(f, 'hsn'), taxBps: Number(field(f, 'taxBps')), schedule: field(f, 'schedule') as 'none',
+      unitsPerPack: Number(field(f, 'unitsPerPack')), reorderLevel: Number(field(f, 'reorderLevel')),
+    }, id ? Number(id) : undefined)
+    return `${m.name} saved.`
+  })
+}
+export async function addSupplierAction(f: FormData) {
+  return as('pharmacist', async () => {
+    const s = await addSupplier(getDb(), { name: field(f, 'name'), phone: field(f, 'phone'), gstin: field(f, 'gstin'), openingBalance: moneyField(f, 'openingBalance', 'Opening balance') })
+    return `${s.name} added.`
+  })
 }
 export async function receivePurchaseAction(input: z.input<typeof purchaseInput>) {
-  return run(async () => { await receivePurchase(getDb(), input, today()); return null })
+  return as('pharmacist', async (ctx) => { const p = await receivePurchase(getDb(), ctx, input); return `Invoice ${p.supplierInvoiceNo} saved and stock added.` })
 }
-export async function recordSaleAction(input: z.input<typeof saleInput>) {
-  return run(async () => (await recordSale(getDb(), input, today())).id)
+export async function returnToSupplierAction(input: z.input<typeof purchaseReturnInput>) {
+  return as('pharmacist', async (ctx) => { const n = await returnToSupplier(getDb(), ctx, input); return `Debit note ${n.debitNoteNo} made for ${showMoney(n.total)}.` })
 }
 export async function adjustStockAction(input: z.input<typeof adjustmentInput>) {
-  return run(async () => { await adjustStock(getDb(), input); return null })
+  return as('pharmacist', async (ctx) => { const b = await adjustStock(getDb(), ctx, input); return `Batch ${b.batchNo} now has ${b.quantity} units.` })
 }
+
+// ---------- Selling ----------
+
 export async function searchAction(query: string) {
-  return searchSellable(getDb(), String(query), today())
+  await need('cashier')
+  const found = await searchSellable(getDb(), String(query), today())
+  // The till does not need cost prices, so they never reach a cashier's browser.
+  return found.map((m) => ({ ...m, batches: m.batches.map((b) => ({ ...b, cost: 0, taxable: 0, tax: 0 })) }))
+}
+export async function customerAction(phone: string) {
+  await need('cashier')
+  const c = await customerByPhone(getDb(), String(phone))
+  return c && { name: c.name, address: c.address, gstin: c.gstin }
+}
+export async function recordSaleAction(input: z.input<typeof saleInput>) {
+  return as('cashier', async (ctx) => (await recordSale(getDb(), ctx, input)).id)
+}
+export async function returnSaleAction(input: z.input<typeof saleReturnInput>) {
+  return as('pharmacist', async (ctx) => { const n = await returnSale(getDb(), ctx, input); return `Credit note ${n.creditNoteNo} made for ${showMoney(n.total)}.` })
+}
+export async function recordPaymentAction(f: FormData) {
+  return as('pharmacist', async (ctx) => {
+    const [party, id] = field(f, 'party').split(':')
+    if (!id) throw new UserError('Choose who the payment is for.')
+    const amount = moneyField(f, 'amount', 'Amount')
+    await recordPayment(getDb(), ctx, { party: party as 'customer', partyId: Number(id), amount, method: field(f, 'method') as 'cash', paidOn: field(f, 'paidOn'), note: field(f, 'note') })
+    return `Payment of ${showMoney(amount)} saved.`
+  })
 }

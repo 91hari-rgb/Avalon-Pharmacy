@@ -1,25 +1,17 @@
 // Pure sale calculations. The till uses them to preview a bill and the server uses the
 // same code to charge it, so the two cannot disagree.
-
-/** An error whose message is safe and useful to show at the counter. */
-export class UserError extends Error {}
+import { UserError } from './errors'
+import { taxInside } from './gst'
+import { roundToRupee } from './money'
 
 export interface SellableBatch {
   id: number
   expiryDate: string // YYYY-MM-DD
   quantity: number
   unitsPerPack: number
-  packCost: number
   packPrice: number
-}
-
-export interface PricedLine<B extends SellableBatch = SellableBatch> {
-  batch: B
-  quantity: number
-  gross: number
-  discount: number
-  tax: number
   cost: number
+  receivedQuantity: number
 }
 
 /** First expiry, first out: take from the soonest-expiring batch that is still in date. */
@@ -41,14 +33,10 @@ export function allocate<B extends SellableBatch>(batches: B[], wanted: number, 
   return taken
 }
 
-export function priceSale<B extends SellableBatch>(
-  items: { batch: B; quantity: number; taxBps: number }[],
-  discount: number,
-) {
-  const part = (perPack: number, quantity: number, unitsPerPack: number) =>
-    Math.round((perPack * quantity) / unitsPerPack)
+export const share = (total: number, part: number, whole: number) => Math.round((total * part) / whole)
 
-  const gross = items.map((i) => part(i.batch.packPrice, i.quantity, i.batch.unitsPerPack))
+export function priceSale<B extends SellableBatch>(items: { batch: B; quantity: number; taxBps: number }[], discount: number) {
+  const gross = items.map((i) => share(i.batch.packPrice, i.quantity, i.batch.unitsPerPack))
   const subtotal = gross.reduce((a, b) => a + b, 0)
   if (!Number.isInteger(discount) || discount < 0) throw new UserError('Discount cannot be negative.')
   if (discount > subtotal) throw new UserError('Discount is more than the bill.')
@@ -56,19 +44,25 @@ export function priceSale<B extends SellableBatch>(
   // Spread the discount by running total, so the shares always add up to it exactly.
   let running = 0
   let given = 0
-  const lines: PricedLine<B>[] = items.map((item, i) => {
+  const lines = items.map((item, i) => {
     running += gross[i]
-    const upTo = subtotal === 0 ? 0 : Math.round((discount * running) / subtotal)
-    const share = upTo - given
+    const upTo = subtotal === 0 ? 0 : share(discount, running, subtotal)
+    const net = gross[i] - (upTo - given)
     given = upTo
     return {
       batch: item.batch,
       quantity: item.quantity,
+      taxBps: item.taxBps,
       gross: gross[i],
-      discount: share,
-      tax: Math.round(((gross[i] - share) * item.taxBps) / (10_000 + item.taxBps)),
-      cost: part(item.batch.packCost, item.quantity, item.batch.unitsPerPack),
+      net,
+      tax: taxInside(net, item.taxBps),
+      cost: share(item.batch.cost, item.quantity, item.batch.receivedQuantity),
     }
   })
-  return { lines, subtotal, discount, tax: lines.reduce((a, l) => a + l.tax, 0), total: subtotal - discount }
+  const total = roundToRupee(subtotal - discount)
+  return {
+    lines, subtotal, discount, total,
+    roundOff: total - (subtotal - discount),
+    tax: lines.reduce((a, l) => a + l.tax, 0),
+  }
 }

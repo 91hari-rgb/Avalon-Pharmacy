@@ -1,6 +1,9 @@
-import { currency, today } from '@/lib/config'
+import { today } from '@/lib/dates'
+import { pageShop, pageUser } from '@/lib/session'
 import { Till } from './till'
 
-export default function NewSale() {
-  return <><h1>New sale</h1><Till today={today()} currency={currency()} /></>
+export default async function NewBill() {
+  await pageUser()
+  await pageShop()
+  return <><h1>New bill</h1><Till today={today()} /></>
 }

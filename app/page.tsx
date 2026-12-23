@@ -1,58 +1,59 @@
 import Link from 'next/link'
-import { addDays, currency, today } from '@/lib/config'
+import { today, showDay, showExpiry } from '@/lib/dates'
 import { getDb } from '@/lib/db'
-import { formatMoney } from '@/lib/format'
+import { showMoney } from '@/lib/money'
+import { pageShop, pageUser } from '@/lib/session'
 import { dashboard } from '@/lib/stock'
-import { WriteOff } from './write-off'
+
+const SHOWN = 12
 
 export default async function Today() {
+  const user = await pageUser('pharmacist')
+  await pageShop()
   const now = today()
-  const data = await dashboard(getDb(), now, addDays(now, 90))
-  const money = (n: number) => formatMoney(n, currency())
+  const d = await dashboard(getDb(), now)
+  const expired = d.expiring.filter((e) => e.batch.expiryDate < now).length
   return (
     <>
-      <h1>Today, {now}</h1>
+      <h1>Today, {showDay(now)}</h1>
       <div className="stats">
-        <div className="card">Bills<b>{data.bills}</b></div>
-        <div className="card">Takings<b>{money(data.total)}</b></div>
-        <div className="card">Gross profit, before running costs<b>{money(data.profit)}</b></div>
+        <div className="card">Bills<b>{d.bills}</b></div>
+        <div className="card">Sales, less returns<b>{showMoney(d.total)}</b></div>
+        {user.role === 'owner' && <div className="card">Profit before shop costs<b>{showMoney(d.profit)}</b></div>}
+        <div className="card">Expired batches on the shelf<b className={expired ? 'bad' : undefined}>{expired}</b></div>
       </div>
       <section className="card">
         <h2>Expired or expiring within 90 days</h2>
-        {data.expiring.length === 0 ? <p className="muted">No batches expire in the next 90 days.</p> : (
-          <table>
-            <thead><tr><th>Medicine</th><th>Batch</th><th>Expires</th><th className="num">Units left</th><th /></tr></thead>
-            <tbody>
-              {data.expiring.map(({ batch, medicine }) => {
-                const expired = batch.expiryDate < now
-                return (
-                  <tr key={batch.id}>
-                    <td>{medicine.name} {medicine.strength}</td>
-                    <td>{batch.batchNo}</td>
-                    <td className={expired ? 'bad' : 'warn'}>{batch.expiryDate}{expired && ' (expired)'}</td>
-                    <td className="num">{batch.quantity}</td>
-                    <td className="num">{expired && <WriteOff batchId={batch.id} quantity={batch.quantity} label={`${medicine.name}, batch ${batch.batchNo}`} />}</td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+        {d.expiring.length === 0 ? <p className="muted">Nothing expires in the next 90 days.</p> : (
+          <>
+            <table>
+              <thead><tr><th>Medicine</th><th>Batch</th><th>Expiry</th><th>Supplier</th><th className="num">Units left</th></tr></thead>
+              <tbody>{d.expiring.slice(0, SHOWN).map(({ batch, medicine, supplier }) => (
+                <tr key={batch.id}>
+                  <td>{medicine.name}</td><td>{batch.batchNo}</td>
+                  <td className={batch.expiryDate < now ? 'bad' : 'warn'}>{showExpiry(batch.expiryDate)}{batch.expiryDate < now && ' (expired)'}</td>
+                  <td>{supplier?.name ?? 'Opening stock'}</td><td className="num">{batch.quantity}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+            <p><Link href="/stock?show=expiring">Return or write off ({d.expiring.length} batches)</Link></p>
+          </>
         )}
       </section>
       <section className="card">
         <h2>At or below reorder level</h2>
-        {data.low.length === 0 ? <p className="muted">Nothing needs reordering.</p> : (
-          <table>
-            <thead><tr><th>Medicine</th><th className="num">Units in date</th><th className="num">Reorder level</th></tr></thead>
-            <tbody>
-              {data.low.map(({ medicine, available }) => (
-                <tr key={medicine.id}><td>{medicine.name} {medicine.strength}</td><td className="num">{available}</td><td className="num">{medicine.reorderLevel}</td></tr>
-              ))}
-            </tbody>
-          </table>
+        {d.low.length === 0 ? <p className="muted">Nothing needs reordering.</p> : (
+          <>
+            <table>
+              <thead><tr><th>Medicine</th><th>Manufacturer</th><th className="num">Units in date</th><th className="num">Reorder level</th></tr></thead>
+              <tbody>{d.low.slice(0, SHOWN).map(({ medicine: m, available }) => (
+                <tr key={m.id}><td>{m.name}</td><td>{m.manufacturer}</td><td className="num">{available}</td><td className="num">{m.reorderLevel}</td></tr>
+              ))}</tbody>
+            </table>
+            <p><Link href="/reports/reorder">Full reorder list ({d.low.length})</Link></p>
+          </>
         )}
       </section>
-      <p><Link href="/pos">Start a sale</Link></p>
     </>
   )
 }

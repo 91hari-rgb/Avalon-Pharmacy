@@ -1,24 +1,34 @@
 import type { Metadata } from 'next'
-import Link from 'next/link'
-import { pharmacyName } from '@/lib/config'
+import { Nav } from '@/components/nav'
+import { allowed } from '@/lib/auth'
+import { currentUser } from '@/lib/session'
+import { signOutAction } from './actions'
 import './globals.css'
 
 export const dynamic = 'force-dynamic'
-export const generateMetadata = (): Metadata => ({ title: pharmacyName() })
+export const metadata: Metadata = { title: 'Avalon Pharmacy' }
 
-export default function Layout({ children }: { children: React.ReactNode }) {
+export default async function Layout({ children }: { children: React.ReactNode }) {
+  const user = await currentUser()
+  const links: [string, string][] = !user ? [] : [
+    ...(allowed(user, 'pharmacist') ? [['/', 'Today']] : []),
+    ['/pos', 'New bill'], ['/sales', 'Bills'],
+    ...(allowed(user, 'pharmacist') ? [['/purchases', 'Purchases'], ['/stock', 'Stock'], ['/medicines', 'Medicines'], ['/accounts', 'Accounts'], ['/reports', 'Reports']] : []),
+    ...(allowed(user, 'owner') ? [['/settings', 'Settings']] : []),
+  ] as [string, string][]
   return (
-    <html lang="en">
-      <body>
-        <header>
-          <strong>{pharmacyName()}</strong>
-          <nav>
-            <Link href="/">Today</Link>
-            <Link href="/pos">New sale</Link>
-            <Link href="/purchases">Receive stock</Link>
-            <Link href="/medicines">Medicines</Link>
-          </nav>
-        </header>
+    <html lang="en-IN">
+      <body className={user ? 'signed-in' : undefined}>
+        {user && (
+          <header>
+            <strong>Avalon Pharmacy</strong>
+            <Nav links={links} />
+            <form action={signOutAction} className="who">
+              <span>{user.name}</span>
+              <button className="plain">Sign out</button>
+            </form>
+          </header>
+        )}
         <main>{children}</main>
       </body>
     </html>

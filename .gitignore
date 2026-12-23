@@ -7,3 +7,6 @@ next-env.d.ts
 *.tsbuildinfo
 .env
 .env.local
+
+# Contains patient details. Never commit.
+/backups/

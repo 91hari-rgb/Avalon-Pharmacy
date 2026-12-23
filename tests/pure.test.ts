@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest'
+import { financialYear, isDay, parseExpiry, today } from '@/lib/dates'
+import { isGstin, taxInside, taxOnTop } from '@/lib/gst'
+import { parseImport } from '@/lib/import'
+import { parseMoney } from '@/lib/money'
+import { displayRows, toCsv } from '@/lib/reports'
+import { allocate, priceSale, type SellableBatch } from '@/lib/sale-math'
+
+const batch = (o: Partial<SellableBatch>): SellableBatch =>
+  ({ id: 1, expiryDate: '2030-01-01', quantity: 10, unitsPerPack: 10, packPrice: 2000, cost: 1000, receivedQuantity: 10, ...o })
+const NOW = '2029-06-15'
+
+describe('allocate', () => {
+  it('takes the soonest expiry first, whatever order batches arrived in', () => {
+    const taken = allocate([batch({ id: 1, expiryDate: '2031-01-01' }), batch({ id: 2, expiryDate: '2029-07-01', quantity: 4 })], 6, NOW)
+    expect(taken.map((t) => [t.batch.id, t.quantity])).toEqual([[2, 4], [1, 2]])
+  })
+  it('sells on the expiry date but not after it', () => {
+    expect(allocate([batch({ expiryDate: NOW })], 1, NOW)).toHaveLength(1)
+    expect(() => allocate([batch({ expiryDate: '2029-06-14' })], 1, NOW)).toThrow('Only 0 in stock')
+  })
+  it.each([0, -1, 1.5])('rejects quantity %s', (n) => expect(() => allocate([batch({})], n, NOW)).toThrow('whole number'))
+})
+
+describe('priceSale', () => {
+  it('prices loose tablets and rounds the bill to the rupee', () => {
+    const r = priceSale([{ batch: batch({ packPrice: 2275 }), quantity: 3, taxBps: 0 }], 0)
+    expect(r).toMatchObject({ subtotal: 683, roundOff: 17, total: 700 })
+  })
+  it('takes GST out of the discounted price', () => {
+    expect(priceSale([{ batch: batch({ packPrice: 11500 }), quantity: 10, taxBps: 500 }], 1000)).toMatchObject({ total: 10500, tax: 500 })
+  })
+  it('spreads any discount exactly, never beyond a line', () => {
+    const items = [1, 333, 7, 1001].map((p, id) => ({ batch: batch({ id, packPrice: p, unitsPerPack: 1 }), quantity: 1, taxBps: 0 }))
+    for (let d = 0; d <= 1342; d++) {
+      const { lines } = priceSale(items, d)
+      expect(lines.reduce((a, l) => a + l.gross - l.net, 0)).toBe(d)
+      expect(lines.every((l) => l.net >= 0 && l.net <= l.gross)).toBe(true)
+    }
+  })
+  it('rejects a discount above the bill', () => {
+    expect(() => priceSale([{ batch: batch({}), quantity: 1, taxBps: 0 }], 201)).toThrow('more than the bill')
+  })
+})
+
+describe('GST', () => {
+  it('always splits evenly into CGST and SGST', () => {
+    for (let n = 0; n < 3000; n += 7) expect([taxInside(n, 500) % 2, taxOnTop(n, 1800, false) % 2]).toEqual([0, 0])
+    expect(taxInside(10500, 500)).toBe(500)
+    expect([taxOnTop(10000, 500, false), taxOnTop(10000, 500, true)]).toEqual([500, 500])
+  })
+  it('checks the GSTIN check character', () => {
+    expect(isGstin('27AAPFU0939F1ZV')).toBe(true)
+    expect(['27AAPFU0939F1ZA', '72AAPFU0939F1ZV', '27AAPFU0939F1Z', ''].map(isGstin)).toEqual([false, false, false, false])
+  })
+})
+
+it('reads dates the way they are written in a shop', () => {
+  expect(['06/27', '2/2028', '12-26', '13/27', '0627', ''].map(parseExpiry)).toEqual(['2027-06-30', '2028-02-29', '2026-12-31', null, null, null])
+  expect([financialYear('2027-03-31'), financialYear('2027-04-01'), financialYear('2099-12-01')]).toEqual(['26-27', '27-28', '99-00'])
+  expect(today(new Date('2027-01-01T19:00:00Z'))).toBe('2027-01-02')
+  expect([isDay('2027-02-28'), isDay('2027-02-30')]).toEqual([true, false])
+})
+
+it('parses money without floats', () => {
+  expect(['12', '12.5', '0.07', '19.99'].map(parseMoney)).toEqual([1200, 1250, 7, 1999])
+  expect(['', '-1', '1.234', '1e3', 'abc'].map(parseMoney)).toEqual([null, null, null, null, null])
+})
+
+it('stops names running as formulas in an exported file', () => {
+  const csv = toCsv([{ title: 'T', columns: [['Name', 'text'], ['Amount', 'money']], rows: [['=1+1', -150], ['A "b", c', 5]] }])
+  expect(csv).toContain(`"'=1+1","-1.50"`)
+  expect(csv).toContain('"A ""b"", c","0.05"')
+})
+
+describe('parseImport', () => {
+  const head = 'name,manufacturer,hsn,gst,schedule,units_per_pack,batch,expiry,units,cost,mrp,price\n'
+  it('reads quoted cells, Windows line endings and a spreadsheet’s UTF-8 mark', () => {
+    const r = parseImport(`\uFEFF${head}"Dolo, 650",Micro,3004,5,,15,B1,06/27,30,20.50,30,\r\n\r\n`)
+    expect(r.errors).toEqual([])
+    expect(r.rows).toMatchObject([{ name: 'Dolo, 650', taxBps: 500, schedule: 'none', expiryDate: '2027-06-30', units: 30, packCost: 2050, packMrp: 3000, packPrice: 3000 }])
+  })
+  it('says which row and column is wrong', () => {
+    const r = parseImport(`${head}A,,30,5,,10,B,06/27,1,1,1,1\nB,,3004,12,Z,10,B,13/27,1.5,x,1,1`)
+    expect(r.errors.join('\n')).toMatch(/Row 2.*HSN[\s\S]*Row 3.*gst[\s\S]*Row 3.*schedule[\s\S]*Row 3.*expiry[\s\S]*Row 3.*cost[\s\S]*Row 3.*units/)
+  })
+  it('names missing columns', () => expect(parseImport('name,hsn\nA,3004').errors[0]).toContain('batch'))
+})
+
+it.each(['rate', 'day', 'expiry', 'text'] as const)('labels the total row when the first column is a %s', (kind) => {
+  const t = { title: 'T', columns: [['First', kind], ['Amount', 'money']] as [string, 'money'][], rows: [], total: ['Total', 100] }
+  expect(displayRows(t).total).toEqual(['Total', '₹1.00'])
+  expect(toCsv([t])).toContain('"Total","1.00"')
+})

@@ -1,66 +1,110 @@
 'use client'
 
 import { useState, useTransition } from 'react'
-import { formatMoney, parseMoney } from '@/lib/format'
+import { Message } from '@/components/action-form'
+import { parseExpiry } from '@/lib/dates'
+import { GST_RATES, showRate } from '@/lib/gst'
+import { parseMoney, showMoney } from '@/lib/money'
+import { isInterState, pricePurchaseLine } from '@/lib/purchase-math'
 import { receivePurchaseAction } from '../actions'
 
-const blank = () => ({ key: Math.random(), medicineId: '', batchNo: '', expiryDate: '', packs: '1', packCost: '', packPrice: '' })
+interface Medicine { id: number; name: string; unitsPerPack: number; taxBps: number }
+let nextKey = 0
+const blank = () => ({ key: nextKey++, medicine: '', batchNo: '', expiry: '', packs: '', freePacks: '', rate: '', discount: '', taxBps: '500', mrp: '', price: '' })
 type Line = ReturnType<typeof blank>
 
-export function PurchaseForm({ medicines, today, currency }: { medicines: { id: number; label: string }[]; today: string; currency: string }) {
-  const [head, setHead] = useState({ supplierName: '', supplierInvoiceNo: '', purchasedOn: today })
-  const [lines, setLines] = useState([blank()])
-  const [message, setMessage] = useState({ ok: true, text: '' })
+/** Reads one row of the form, or says what is wrong with it. */
+function read(l: Line, medicines: Medicine[]) {
+  const medicine = medicines.find((m) => m.name.toLowerCase() === l.medicine.trim().toLowerCase())
+  if (!medicine) return `Choose a medicine from the list${l.medicine ? ` in place of “${l.medicine}”` : ''}.`
+  const expiryDate = parseExpiry(l.expiry)
+  if (!expiryDate) return `${medicine.name}: enter the expiry like 06/27.`
+  const [packRate, packMrp] = [parseMoney(l.rate), parseMoney(l.mrp)]
+  const packPrice = l.price ? parseMoney(l.price) : packMrp
+  if (packRate === null || packMrp === null || packPrice === null) return `${medicine.name}: enter prices like 22.75.`
+  return {
+    medicineId: medicine.id, batchNo: l.batchNo, expiryDate, packs: Number(l.packs || 0), freePacks: Number(l.freePacks || 0), packRate,
+    discountBps: Math.round(Number(l.discount || 0) * 100), taxBps: Number(l.taxBps), packMrp, packPrice,
+  }
+}
+
+export function PurchaseForm({ medicines, suppliers, shopGstin, today }: {
+  medicines: Medicine[]; suppliers: { id: number; name: string; gstin: string | null }[]; shopGstin: string | null; today: string
+}) {
+  const [head, setHead] = useState({ supplierId: '', supplierInvoiceNo: '', invoiceDate: today, printedTotal: '' })
+  const [lines, setLines] = useState<Line[]>(() => [blank()])
+  const [message, setMessage] = useState<{ ok: boolean; text: string }>()
   const [pending, start] = useTransition()
 
+  const supplier = suppliers.find((s) => s.id === Number(head.supplierId))
+  const interState = isInterState(supplier?.gstin ?? null, shopGstin)
   const set = (key: number, change: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...change } : l)))
-  const total = lines.reduce((sum, l) => sum + (parseMoney(l.packCost) ?? 0) * (Number(l.packs) || 0), 0)
+  const priced = lines.map((l) => pricePurchaseLine({
+    packs: Number(l.packs) || 0, packRate: parseMoney(l.rate) ?? 0, discountBps: Math.round((Number(l.discount) || 0) * 100), taxBps: Number(l.taxBps),
+  }, interState))
+  const taxable = priced.reduce((a, p) => a + p.taxable, 0)
+  const tax = priced.reduce((a, p) => a + p.tax, 0)
 
   function submit(e: React.FormEvent) {
     e.preventDefault()
-    const parsed = lines.map(({ key: _, ...l }) => ({
-      ...l, medicineId: Number(l.medicineId), packs: Number(l.packs), packCost: parseMoney(l.packCost), packPrice: parseMoney(l.packPrice),
-    }))
-    if (parsed.some((l) => l.packCost === null || l.packPrice === null)) {
-      return setMessage({ ok: false, text: 'Enter prices as plain amounts, for example 22.75.' })
-    }
+    const fail = (text: string) => setMessage({ ok: false, text })
+    const read_ = lines.map((l) => read(l, medicines))
+    const wrong = read_.find((r) => typeof r === 'string')
+    if (wrong) return fail(wrong as string)
+    const printedTotal = parseMoney(head.printedTotal)
+    if (printedTotal === null) return fail('Enter the total printed on the invoice.')
     start(async () => {
-      const r = await receivePurchaseAction({ ...head, lines: parsed.map((l) => ({ ...l, packCost: l.packCost!, packPrice: l.packPrice! })) })
+      const r = await receivePurchaseAction({ ...head, supplierId: Number(head.supplierId), printedTotal, lines: read_ as Exclude<ReturnType<typeof read>, string>[] })
       if (r.ok) {
         setLines([blank()])
-        setHead((h) => ({ ...h, supplierInvoiceNo: '' }))
+        setHead((h) => ({ ...h, supplierInvoiceNo: '', printedTotal: '' }))
       }
-      setMessage(r.ok ? { ok: true, text: `Invoice ${head.supplierInvoiceNo} saved and stock added.` } : { ok: false, text: r.message })
+      setMessage(r.ok ? { ok: true, text: r.data } : { ok: false, text: r.message })
     })
   }
 
+  const input = (l: Line, name: keyof Line, label: string, extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
+    <label>{label}<input className="short" value={l[name]} onChange={(e) => set(l.key, { [name]: e.target.value })} {...extra} /></label>
+  )
   return (
     <form className="card" onSubmit={submit}>
+      <h2>Enter a supplier invoice</h2>
+      <datalist id="medicines">{medicines.map((m) => <option key={m.id} value={m.name} />)}</datalist>
       <div className="row">
-        <label>Supplier<input required value={head.supplierName} onChange={(e) => setHead({ ...head, supplierName: e.target.value })} /></label>
-        <label>Supplier invoice no.<input required value={head.supplierInvoiceNo} onChange={(e) => setHead({ ...head, supplierInvoiceNo: e.target.value })} /></label>
-        <label>Date<input type="date" required value={head.purchasedOn} onChange={(e) => setHead({ ...head, purchasedOn: e.target.value })} /></label>
+        <label>Supplier
+          <select required value={head.supplierId} onChange={(e) => setHead({ ...head, supplierId: e.target.value })}>
+            <option value="">Choose</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+        </label>
+        <label>Invoice number<input required value={head.supplierInvoiceNo} onChange={(e) => setHead({ ...head, supplierInvoiceNo: e.target.value })} /></label>
+        <label>Invoice date<input type="date" required max={today} value={head.invoiceDate} onChange={(e) => setHead({ ...head, invoiceDate: e.target.value })} /></label>
+        <label>Total printed on invoice (₹)<input required inputMode="decimal" value={head.printedTotal} onChange={(e) => setHead({ ...head, printedTotal: e.target.value })} /></label>
       </div>
-      {lines.map((l) => (
-        <fieldset key={l.key} className="row" style={{ border: 0, borderTop: '1px solid var(--line)', margin: '16px 0 0', padding: '16px 0 0' }}>
+      {lines.map((l, i) => (
+        <fieldset key={l.key} className="line row">
           <label>Medicine
-            <select required value={l.medicineId} onChange={(e) => set(l.key, { medicineId: e.target.value })}>
-              <option value="">Choose</option>
-              {medicines.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-            </select>
+            <input list="medicines" required value={l.medicine} onChange={(e) => {
+              const m = medicines.find((x) => x.name === e.target.value)
+              set(l.key, { medicine: e.target.value, ...(m && { taxBps: String(m.taxBps) }) })
+            }} />
           </label>
-          <label>Batch no.<input className="short" required value={l.batchNo} onChange={(e) => set(l.key, { batchNo: e.target.value })} /></label>
-          <label>Last day of use<input type="date" required min={today} value={l.expiryDate} onChange={(e) => set(l.key, { expiryDate: e.target.value })} /></label>
-          <label>Packs<input type="number" min="1" required value={l.packs} onChange={(e) => set(l.key, { packs: e.target.value })} /></label>
-          <label>Cost per pack<input className="short" inputMode="decimal" required value={l.packCost} onChange={(e) => set(l.key, { packCost: e.target.value })} /></label>
-          <label>Selling price per pack<input className="short" inputMode="decimal" required value={l.packPrice} onChange={(e) => set(l.key, { packPrice: e.target.value })} /></label>
-          {lines.length > 1 && <button type="button" className="plain" onClick={() => setLines(lines.filter((x) => x.key !== l.key))}>Remove</button>}
+          {input(l, 'batchNo', 'Batch', { required: true })}
+          {input(l, 'expiry', 'Expiry (MM/YY)', { required: true, placeholder: '06/27' })}
+          {input(l, 'packs', 'Packs', { type: 'number', min: 0 })}
+          {input(l, 'freePacks', 'Free packs', { type: 'number', min: 0 })}
+          {input(l, 'rate', 'Rate/pack (₹)', { required: true, inputMode: 'decimal' })}
+          {input(l, 'discount', 'Discount %', { type: 'number', min: 0, max: 100, step: 0.01 })}
+          <label>GST<select value={l.taxBps} onChange={(e) => set(l.key, { taxBps: e.target.value })}>{GST_RATES.map((r) => <option key={r} value={r}>{showRate(r)}</option>)}</select></label>
+          {input(l, 'mrp', 'MRP/pack (₹)', { required: true, inputMode: 'decimal' })}
+          {input(l, 'price', 'Sell at (₹)', { inputMode: 'decimal', placeholder: 'MRP' })}
+          <span className="num" style={{ paddingBottom: 8 }}>{showMoney(priced[i].taxable + priced[i].tax)}</span>
+          {lines.length > 1 && <button type="button" className="plain" aria-label={`Remove line ${i + 1}`} onClick={() => setLines(lines.filter((x) => x.key !== l.key))}>Remove</button>}
         </fieldset>
       ))}
       <p><button type="button" className="plain" onClick={() => setLines([...lines, blank()])}>Add another line</button></p>
-      <p>Invoice total: <strong>{formatMoney(total, currency)}</strong></p>
-      <button disabled={pending}>Save and add stock</button>
-      <p role="status" className={message.ok ? 'muted' : 'bad'}>{message.text}</p>
+      <p>Taxable {showMoney(taxable)} + {interState ? 'IGST' : 'CGST and SGST'} {showMoney(tax)} = <strong>{showMoney(taxable + tax)}</strong>. This must match the printed total to within ₹5.</p>
+      <button disabled={pending}>{pending ? 'Saving…' : 'Save and add stock'}</button>
+      <Message value={message} />
     </form>
   )
 }

@@ -1,52 +1,91 @@
 # Avalon Pharmacy
 
-Stock, purchasing and billing for a single pharmacy. Next.js, TypeScript and PostgreSQL.
+Billing, purchases, stock, GST and accounts for a retail pharmacy in Kerala.
 
-**Not ready for real use yet:** there is no login, so anyone who can open the app can use
-all of it. The start scripts therefore only listen on this computer (127.0.0.1).
+**Status: trial.** Run it beside your current software until the numbers agree. Ask your accountant to check the GST reports, and your pharmacist or drugs inspector to check the Schedule H1 register.
 
-## Run it
+## What it does
 
-Needs Node 22 and Docker (or your own PostgreSQL).
+| Area | Included |
+| --- | --- |
+| Billing | Keyboard or barcode, loose tablets, soonest expiry sold first, discount, cash/UPI/card/credit, printable GST bill |
+| Returns | Customer returns with credit notes, supplier returns with debit notes |
+| Purchases | Free packs, trade discount, CGST/SGST or IGST, check against the printed total |
+| Stock | By batch and expiry, reorder list, write-offs, count corrections, history of every change |
+| Accounts | What customers owe, what you owe suppliers, payments |
+| Reports | Day book, sales, purchases, profit, GST summary, GSTR-1 details, H1/X register, stock value, expiry. All download for Excel |
+| Logins | Owner (everything), pharmacist (no profit, GST returns or settings), cashier (bills only) |
+
+## Install
+
+You need [Node.js 22](https://nodejs.org) and [Docker Desktop](https://www.docker.com/products/docker-desktop/). In this folder, run each of these once:
+
+```bash
+npm install
+```
+
+Copy `.env.example` to a new file named `.env`, then:
 
 ```bash
 docker compose up -d
-cp .env.example .env    # then set the currency and time zone
-npm install
-npm run db:migrate
-npm run db:seed         # optional, made-up sample data
-npm run dev
 ```
 
-Open http://localhost:3000.
+```bash
+npm run db:migrate
+```
 
-## Tests
+```bash
+npm run build
+```
 
-The tests need their own database. They wipe it on every run, and refuse any database
-whose name does not end in `_test`.
+## Start it each day
+
+```bash
+npm start
+```
+
+Open http://localhost:3000. The first visit asks for the owner's login and shop details.
+
+To try it with made-up data, run `npm run db:seed` before that first visit and sign in as `owner` with `sample-password`. To clear the trial data afterwards, `docker compose down -v` **deletes the whole database**; then repeat from `docker compose up -d`.
+
+## Back up every day
+
+```bash
+npm run backup
+```
+
+This writes a file to `backups/`. Copy it to a pen drive or another computer, because a backup on the same disk is lost with the disk. It contains patient details, so keep it safe. Run `npm run restore` to see how to put one back, and practise that before relying on it.
+
+## Moving from other software
+
+Settings has a stock import. It takes a CSV with one row per batch, and tells you which rows to fix. Enter what you owe each supplier as you add them.
+
+## How it calculates
+
+- Selling prices include GST. Purchase rates do not.
+- Every counter sale is treated as made within Kerala (CGST + SGST). Purchases use IGST when the supplier's GSTIN is from another state.
+- Bills are rounded to the nearest rupee.
+- An expiry of 06/27 means the medicine can be sold until 30 June 2027.
+- Bill numbers restart each April, for example `AP/26-27/000001`. Saved bills cannot be edited; use a return.
+- Profit is sales less returns, GST and stock cost. It leaves out rent, salaries and other costs.
+
+## Not included yet
+
+- Use from more than one computer. The app only answers on the computer it runs on. Opening it to a network needs HTTPS first.
+- Filing GST returns, e-invoices or e-way bills. The reports give figures to enter or check.
+- Sales to other states, returns against purchases from before this software when their GST matters, and opening balances for customers.
+- Ordering from suppliers, SMS or WhatsApp bills, and thermal-printer layouts.
+
+## For developers
+
+Next.js, TypeScript, PostgreSQL and Drizzle. Money is whole paise and stock is whole units. `lib/stock.ts` holds every stock change, `lib/sale-math.ts` the bill arithmetic, and `lib/reports.ts` the reports.
+
+Tests need an empty database whose name ends in `_test`, and wipe it:
 
 ```bash
 docker compose exec db createdb -U postgres avalon_test
-TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/avalon_test npm test
 ```
 
-## How stock works
-
-- **Units:** stock is counted in the smallest unit sold, such as one tablet. Prices are per
-  pack, in whole minor units (paise, fils, cents).
-- **Selling:** the soonest-expiring batch goes first. Expired batches are never sold; the
-  expiry date itself is the last day of sale. One line can span several batches, each at
-  its own price.
-- **All or nothing:** a sale locks the batches it needs and commits everything together.
-- **History:** every change adds a row to `stock_movements`, which always adds up to
-  `batches.quantity`. Change stock through `lib/stock.ts`, never by editing the table.
-- **Tax:** selling prices include tax, at a rate set per medicine.
-
-| Where | What |
-|---|---|
-| `lib/db/schema.ts` | Tables. Run `npm run db:generate` after a change |
-| `lib/sale-math.ts` | Batch choice and pricing, shared by the till and the server |
-| `lib/stock.ts` | Purchases, sales, adjustments and reports |
-| `app/` | Screens |
-
-`/reference` is git-ignored. It holds third-party code for reading only; do not copy from it.
+```bash
+TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/avalon_test npm test
+```

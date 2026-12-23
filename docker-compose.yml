@@ -1,7 +1,8 @@
-# Local development database only.
+# The shop's database. Only this computer can reach it.
 services:
   db:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: avalon

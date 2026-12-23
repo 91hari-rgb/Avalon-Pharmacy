@@ -1,34 +1,75 @@
 import { sql } from 'drizzle-orm'
 import {
-  bigint, boolean, check, date, index, integer, pgEnum, pgTable, text, timestamp, unique, uuid,
+  bigint, boolean, check, date, index, integer, pgEnum, pgTable, text, timestamp, unique, uuid, type AnyPgColumn,
 } from 'drizzle-orm/pg-core'
 
 // Conventions:
-// - Money is a whole number of minor units (paise, fils, cents), never a float.
-// - Stock is counted in the smallest unit sold (tablet, ml, bottle). Prices are per
-//   pack, because price-per-tablet is often not a whole number of minor units.
+// - Money is a whole number of paise, never a float.
+// - Stock is counted in the smallest unit sold (tablet, bottle). Prices are per pack,
+//   because price-per-tablet is often not a whole number of paise.
+// - Rows that record money or stock are never edited or deleted. Mistakes are fixed by
+//   returns and adjustments, so the history stays complete.
 const id = () => integer('id').primaryKey().generatedAlwaysAsIdentity()
 const money = (name: string) => bigint(name, { mode: 'number' })
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+const createdBy = () => integer('created_by').notNull().references((): AnyPgColumn => users.id)
 
-export const paymentMethod = pgEnum('payment_method', ['cash', 'card', 'digital'])
-export const movementType = pgEnum('movement_type', ['purchase', 'sale', 'adjustment'])
+export const role = pgEnum('role', ['owner', 'pharmacist', 'cashier'])
+export const gstScheme = pgEnum('gst_scheme', ['regular', 'composition', 'unregistered'])
+export const schedule = pgEnum('schedule', ['none', 'H', 'H1', 'X'])
+export const paymentMethod = pgEnum('payment_method', ['cash', 'upi', 'card', 'credit'])
+export const movementType = pgEnum('movement_type', ['opening', 'purchase', 'sale', 'sale_return', 'purchase_return', 'adjustment', 'write_off'])
+
+export const users = pgTable('users', {
+  id: id(),
+  username: text('username').notNull().unique(),
+  name: text('name').notNull(),
+  passwordHash: text('password_hash').notNull(),
+  role: role('role').notNull(),
+  active: boolean('active').notNull().default(true),
+  failedLogins: integer('failed_logins').notNull().default(0),
+  lockedUntil: timestamp('locked_until', { withTimezone: true }),
+  createdAt: createdAt(),
+})
+
+export const sessions = pgTable('sessions', {
+  /** SHA-256 of the cookie, so a copy of the database cannot be used to sign in. */
+  tokenHash: text('token_hash').primaryKey(),
+  userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+}, (t) => [index('sessions_user').on(t.userId)])
+
+/** Always exactly one row, id 1. */
+export const shop = pgTable('shop', {
+  id: integer('id').primaryKey().default(1),
+  name: text('name').notNull(),
+  address: text('address').notNull(),
+  phone: text('phone'),
+  gstScheme: gstScheme('gst_scheme').notNull(),
+  gstin: text('gstin'),
+  drugLicence: text('drug_licence'),
+  invoicePrefix: text('invoice_prefix').notNull(),
+}, (t) => [
+  check('shop_single_row', sql`${t.id} = 1`),
+  check('shop_gstin_present', sql`${t.gstScheme} = 'unregistered' or ${t.gstin} is not null`),
+])
 
 export const medicines = pgTable('medicines', {
   id: id(),
   name: text('name').notNull(),
   genericName: text('generic_name'),
-  strength: text('strength'),
-  form: text('form'),
+  manufacturer: text('manufacturer'),
   barcode: text('barcode').unique(),
+  rack: text('rack'),
+  hsn: text('hsn').notNull(),
+  taxBps: integer('tax_bps').notNull(),
+  schedule: schedule('schedule').notNull(),
   /** Default for new batches. Each batch keeps its own copy. */
-  unitsPerPack: integer('units_per_pack').notNull().default(1),
-  reorderLevel: integer('reorder_level').notNull().default(0),
-  /** Tax in basis points (500 = 5%). Selling prices include it. */
-  taxBps: integer('tax_bps').notNull().default(0),
-  prescriptionRequired: boolean('prescription_required').notNull().default(false),
+  unitsPerPack: integer('units_per_pack').notNull(),
+  reorderLevel: integer('reorder_level').notNull(),
   createdAt: createdAt(),
 }, (t) => [
+  unique('medicines_name').on(t.name),
   check('medicines_units_per_pack_positive', sql`${t.unitsPerPack} > 0`),
   check('medicines_reorder_level_valid', sql`${t.reorderLevel} >= 0`),
   check('medicines_tax_valid', sql`${t.taxBps} between 0 and 10000`),
@@ -37,6 +78,21 @@ export const medicines = pgTable('medicines', {
 export const suppliers = pgTable('suppliers', {
   id: id(),
   name: text('name').notNull().unique(),
+  phone: text('phone'),
+  gstin: text('gstin'),
+  /** Owed to the supplier before this software was used. */
+  openingBalance: money('opening_balance').notNull().default(0),
+  createdAt: createdAt(),
+})
+
+export const customers = pgTable('customers', {
+  id: id(),
+  name: text('name').notNull(),
+  phone: text('phone').notNull().unique(),
+  address: text('address'),
+  gstin: text('gstin'),
+  /** Owed by the customer before this software was used. */
+  openingBalance: money('opening_balance').notNull().default(0),
   createdAt: createdAt(),
 })
 
@@ -44,54 +100,80 @@ export const purchases = pgTable('purchases', {
   id: id(),
   supplierId: integer('supplier_id').notNull().references(() => suppliers.id),
   supplierInvoiceNo: text('supplier_invoice_no').notNull(),
-  purchasedOn: date('purchased_on').notNull(),
+  /** Date printed on the supplier's invoice. */
+  invoiceDate: date('invoice_date').notNull(),
+  interState: boolean('inter_state').notNull(),
+  taxable: money('taxable').notNull(),
+  tax: money('tax').notNull(),
+  roundOff: money('round_off').notNull(),
   total: money('total').notNull(),
+  createdBy: createdBy(),
   createdAt: createdAt(),
 }, (t) => [
   // Stops the same supplier invoice being entered twice.
   unique('purchases_supplier_invoice').on(t.supplierId, t.supplierInvoiceNo),
+  index('purchases_invoice_date').on(t.invoiceDate),
+  check('purchases_total_consistent', sql`${t.total} = ${t.taxable} + ${t.tax} + ${t.roundOff}`),
 ])
 
 /** One row per delivered line, so cost and supplier stay traceable for each sale. */
 export const batches = pgTable('batches', {
   id: id(),
   medicineId: integer('medicine_id').notNull().references(() => medicines.id),
-  purchaseId: integer('purchase_id').notNull().references(() => purchases.id),
+  /** Empty for stock brought over from the old software. */
+  purchaseId: integer('purchase_id').references(() => purchases.id),
   batchNo: text('batch_no').notNull(),
   /** Last day the batch may be sold. */
   expiryDate: date('expiry_date').notNull(),
   unitsPerPack: integer('units_per_pack').notNull(),
-  packCost: money('pack_cost').notNull(),
+  packMrp: money('pack_mrp').notNull(),
   packPrice: money('pack_price').notNull(),
+  hsn: text('hsn').notNull(),
+  taxBps: integer('tax_bps').notNull(),
+  /** Purchase value and GST of the whole line. */
+  taxable: money('taxable').notNull(),
+  tax: money('tax').notNull(),
+  /** What the line really cost: without GST if the shop claims it back, with GST if not. */
+  cost: money('cost').notNull(),
+  /** Includes free packs. */
   receivedQuantity: integer('received_quantity').notNull(),
   quantity: integer('quantity').notNull(),
 }, (t) => [
   index('batches_medicine_expiry').on(t.medicineId, t.expiryDate),
-  index('batches_batch_no').on(t.batchNo),
+  index('batches_purchase').on(t.purchaseId),
   check('batches_quantity_not_negative', sql`${t.quantity} >= 0`),
   check('batches_received_positive', sql`${t.receivedQuantity} > 0`),
   check('batches_units_per_pack_positive', sql`${t.unitsPerPack} > 0`),
-  check('batches_prices_valid', sql`${t.packCost} >= 0 and ${t.packPrice} >= 0`),
+  check('batches_price_within_mrp', sql`${t.packPrice} between 0 and ${t.packMrp}`),
 ])
 
 export const sales = pgTable('sales', {
   id: id(),
   /** Made by the till, so a double click or retry cannot bill twice. */
   requestId: uuid('request_id').notNull().unique(),
-  invoiceNo: integer('invoice_no').notNull().unique(),
+  invoiceNo: text('invoice_no').notNull().unique(),
   soldOn: date('sold_on').notNull(),
+  customerId: integer('customer_id').references(() => customers.id),
+  // Copied onto the bill, so later changes to a customer do not rewrite old bills.
   customerName: text('customer_name'),
-  prescriptionRef: text('prescription_ref'),
+  customerAddress: text('customer_address'),
+  customerGstin: text('customer_gstin'),
+  doctorName: text('doctor_name'),
+  doctorAddress: text('doctor_address'),
   paymentMethod: paymentMethod('payment_method').notNull(),
   subtotal: money('subtotal').notNull(),
   discount: money('discount').notNull(),
-  /** Already included in total. */
+  /** Already included in total. Half is CGST and half SGST. */
   tax: money('tax').notNull(),
+  roundOff: money('round_off').notNull(),
   total: money('total').notNull(),
+  createdBy: createdBy(),
   createdAt: createdAt(),
 }, (t) => [
   index('sales_sold_on').on(t.soldOn),
-  check('sales_total_consistent', sql`${t.total} = ${t.subtotal} - ${t.discount} and ${t.total} >= 0`),
+  index('sales_customer').on(t.customerId),
+  check('sales_total_consistent', sql`${t.total} = ${t.subtotal} - ${t.discount} + ${t.roundOff} and ${t.total} >= 0`),
+  check('sales_credit_has_customer', sql`${t.paymentMethod} <> 'credit' or ${t.customerId} is not null`),
 ])
 
 export const saleItems = pgTable('sale_items', {
@@ -99,8 +181,12 @@ export const saleItems = pgTable('sale_items', {
   saleId: integer('sale_id').notNull().references(() => sales.id),
   batchId: integer('batch_id').notNull().references(() => batches.id),
   quantity: integer('quantity').notNull(),
+  hsn: text('hsn').notNull(),
+  taxBps: integer('tax_bps').notNull(),
+  schedule: schedule('schedule').notNull(),
   gross: money('gross').notNull(),
-  discount: money('discount').notNull(),
+  /** After discount, GST included. */
+  net: money('net').notNull(),
   tax: money('tax').notNull(),
   cost: money('cost').notNull(),
 }, (t) => [
@@ -109,21 +195,88 @@ export const saleItems = pgTable('sale_items', {
   check('sale_items_quantity_positive', sql`${t.quantity} > 0`),
 ])
 
+export const saleReturns = pgTable('sale_returns', {
+  id: id(),
+  creditNoteNo: text('credit_note_no').notNull().unique(),
+  saleId: integer('sale_id').notNull().references(() => sales.id),
+  returnedOn: date('returned_on').notNull(),
+  /** 'credit' takes it off what the customer owes. */
+  refundMethod: paymentMethod('refund_method').notNull(),
+  tax: money('tax').notNull(),
+  total: money('total').notNull(),
+  createdBy: createdBy(),
+  createdAt: createdAt(),
+}, (t) => [index('sale_returns_sale').on(t.saleId), index('sale_returns_returned_on').on(t.returnedOn)])
+
+export const saleReturnItems = pgTable('sale_return_items', {
+  id: id(),
+  returnId: integer('return_id').notNull().references(() => saleReturns.id),
+  saleItemId: integer('sale_item_id').notNull().references(() => saleItems.id),
+  quantity: integer('quantity').notNull(),
+  net: money('net').notNull(),
+  tax: money('tax').notNull(),
+  cost: money('cost').notNull(),
+}, (t) => [
+  index('sale_return_items_return').on(t.returnId),
+  index('sale_return_items_item').on(t.saleItemId),
+  check('sale_return_items_quantity_positive', sql`${t.quantity} > 0`),
+])
+
+export const purchaseReturns = pgTable('purchase_returns', {
+  id: id(),
+  debitNoteNo: text('debit_note_no').notNull().unique(),
+  supplierId: integer('supplier_id').notNull().references(() => suppliers.id),
+  returnedOn: date('returned_on').notNull(),
+  taxable: money('taxable').notNull(),
+  tax: money('tax').notNull(),
+  total: money('total').notNull(),
+  createdBy: createdBy(),
+  createdAt: createdAt(),
+}, (t) => [index('purchase_returns_supplier').on(t.supplierId), index('purchase_returns_returned_on').on(t.returnedOn)])
+
+export const purchaseReturnItems = pgTable('purchase_return_items', {
+  id: id(),
+  returnId: integer('return_id').notNull().references(() => purchaseReturns.id),
+  batchId: integer('batch_id').notNull().references(() => batches.id),
+  quantity: integer('quantity').notNull(),
+  taxable: money('taxable').notNull(),
+  tax: money('tax').notNull(),
+}, (t) => [index('purchase_return_items_return').on(t.returnId)])
+
+/** Money received against customer credit, or paid to suppliers. */
+export const payments = pgTable('payments', {
+  id: id(),
+  customerId: integer('customer_id').references(() => customers.id),
+  supplierId: integer('supplier_id').references(() => suppliers.id),
+  amount: money('amount').notNull(),
+  method: paymentMethod('method').notNull(),
+  paidOn: date('paid_on').notNull(),
+  note: text('note'),
+  createdBy: createdBy(),
+  createdAt: createdAt(),
+}, (t) => [
+  index('payments_paid_on').on(t.paidOn),
+  check('payments_one_party', sql`num_nonnulls(${t.customerId}, ${t.supplierId}) = 1`),
+  check('payments_amount_positive', sql`${t.amount} > 0`),
+  check('payments_method_real', sql`${t.method} <> 'credit'`),
+])
+
 /** Append-only history. For any batch, these add up to batches.quantity. */
 export const stockMovements = pgTable('stock_movements', {
   id: id(),
   batchId: integer('batch_id').notNull().references(() => batches.id),
   type: movementType('type').notNull(),
   quantity: integer('quantity').notNull(),
-  saleId: integer('sale_id').references(() => sales.id),
+  movedOn: date('moved_on').notNull(),
   reason: text('reason'),
+  createdBy: createdBy(),
   createdAt: createdAt(),
 }, (t) => [
   index('stock_movements_batch').on(t.batchId),
   check('stock_movements_not_zero', sql`${t.quantity} <> 0`),
 ])
 
-/** Invoice numbers come from here because a database sequence leaves gaps after a failed sale. */
+/** Bill numbers come from here because a database sequence leaves gaps after a failed sale. */
 export const counters = pgTable('counters', {
   name: text('name').primaryKey(),
   value: integer('value').notNull(),
