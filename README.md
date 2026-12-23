@@ -9,7 +9,7 @@ Billing, purchases, stock, GST and accounts for a retail pharmacy in Kerala.
 | Area | Included |
 | --- | --- |
 | Billing | Scan or type a medicine to see its details, stock and price before adding it. Loose tablets, soonest expiry sold first, discount, cash/UPI/card/credit, printable GST bill. Hold a bill (F9) to serve someone else |
-| Returns | Customer returns with credit notes, supplier returns with debit notes, and write-offs, each with a reason. Start from the Returns page |
+| Returns | Customer returns with credit notes, supplier returns with debit notes, and write-offs, each with a reason. Start from the Returns page. Debit notes print on the same paper as bills |
 | Orders | Suggested from recent sales, stock and reorder level; printable; become the purchase entry when goods arrive |
 | Purchases | Free packs, trade discount, CGST/SGST or IGST, check against the printed total |
 | Stock | By batch, expiry and place (rack or row, and how much is in the store room), reorder list, write-offs, count corrections, history of every change |

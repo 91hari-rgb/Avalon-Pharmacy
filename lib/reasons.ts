@@ -32,3 +32,6 @@ export function customerReason(text: string) {
   if (!found || needsNote(found.reason, note.join(':'))) throw new UserError('Choose a reason for the return.')
   return found
 }
+
+/** Note numbers contain slashes, which an address cannot. */
+export const debitNotePath = (no: string) => `/returns/${no.replaceAll('/', '-')}`

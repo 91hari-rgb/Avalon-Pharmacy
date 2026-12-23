@@ -1,5 +1,6 @@
 'use client'
 
+import { useRouter } from 'next/navigation'
 import { useRef, useState, useTransition } from 'react'
 import { Message } from '@/components/action-form'
 import { showExpiry } from '@/lib/dates'
@@ -17,6 +18,7 @@ export function BatchTable({ rows, suppliers, racks, today }: { rows: Row[]; rac
   const [supplierId, setSupplierId] = useState('')
   const [choice, setChoice] = useState('')
   const [note, setNote] = useState('')
+  const router = useRouter()
   const act = useRef<HTMLElement>(null)
   const [message, setMessage] = useState<{ ok: boolean; text: string }>()
   const [pending, start] = useTransition()
@@ -105,9 +107,11 @@ export function BatchTable({ rows, suppliers, racks, today }: { rows: Row[]; rac
                   <option value="">Choose</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                 </select>
               </label>
-              <button disabled={pending || noReason || !backTo || sources.length > 1} onClick={() => run(() => returnToSupplierAction({
-                supplierId: Number(backTo), reason, items: chosen.map((r) => ({ batchId: r.id, quantity: Number(picked[r.id]) })),
-              }))}>Return to supplier</button>
+              <button disabled={pending || noReason || !backTo || sources.length > 1} onClick={() => start(async () => {
+                const r = await returnToSupplierAction({ supplierId: Number(backTo), reason, items: chosen.map((c) => ({ batchId: c.id, quantity: Number(picked[c.id]) })) })
+                if (r.ok) router.push(r.data)
+                else setMessage({ ok: false, text: r.message })
+              })}>Return to supplier</button>
               {sources.length > 1 && <span className="warn">These came from different suppliers. Return them separately.</span>}
             </div>
             <div className="row">

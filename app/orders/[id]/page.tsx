@@ -6,7 +6,7 @@ import { getDb } from '@/lib/db'
 import { getOrder } from '@/lib/orders'
 import { pageShop, pageUser } from '@/lib/session'
 import { cancelOrderAction } from '../../actions'
-import { PrintButton } from '../../sales/[id]/tools'
+import { PrintButton } from '@/components/print-button'
 
 export default async function Order({ params }: { params: Promise<{ id: string }> }) {
   await pageUser('pharmacist')

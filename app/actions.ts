@@ -14,6 +14,7 @@ import { discardBill, holdBill, openHeldBill, type heldInput } from '@/lib/held'
 import { parseImport } from '@/lib/import'
 import { cancelOrder, createOrder, type orderInput } from '@/lib/orders'
 import { COOKIE, currentUser } from '@/lib/session'
+import { debitNotePath } from '@/lib/reasons'
 import {
   adjustStock, importOpeningStock, placeBatch, receivePurchase, recordSale, returnSale, returnToSupplier, saveMedicine, searchSellable, sellableByIds,
   type adjustmentInput, type Context, type placeInput, type purchaseInput, type purchaseReturnInput, type saleInput, type saleReturnInput, type SellableMedicine,
@@ -143,8 +144,9 @@ export async function createOrderAction(input: z.input<typeof orderInput>) {
 export async function cancelOrderAction(f: FormData) {
   return as('pharmacist', async () => { await cancelOrder(getDb(), Number(field(f, 'id'))); return 'Order cancelled.' })
 }
+/** Gives back the address of the debit note, ready to print. */
 export async function returnToSupplierAction(input: z.input<typeof purchaseReturnInput>) {
-  return as('pharmacist', async (ctx) => { const n = await returnToSupplier(getDb(), ctx, input); return `Debit note ${n.debitNoteNo} made for ${showMoney(n.total)}.` })
+  return as('pharmacist', async (ctx) => { return debitNotePath((await returnToSupplier(getDb(), ctx, input)).debitNoteNo) })
 }
 export async function adjustStockAction(input: z.input<typeof adjustmentInput>) {
   return as('pharmacist', async (ctx) => { const b = await adjustStock(getDb(), ctx, input); return `Batch ${b.batchNo} now has ${b.quantity} units.` })

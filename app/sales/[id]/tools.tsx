@@ -5,8 +5,6 @@ import { Message } from '@/components/action-form'
 import { CUSTOMER_REASONS, needsNote, withNote } from '@/lib/reasons'
 import { returnSaleAction } from '../../actions'
 
-export const PrintButton = () => <button onClick={() => window.print()}>Print</button>
-
 export function ReturnForm({ saleId, credit, lines }: { saleId: number; credit: boolean; lines: { id: number; label: string; left: number }[] }) {
   const [message, setMessage] = useState<{ ok: boolean; text: string }>()
   const [reason, setReason] = useState('')

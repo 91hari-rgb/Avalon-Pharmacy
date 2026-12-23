@@ -11,7 +11,7 @@ import { cancelOrder, createOrder, getOrder, suggestOrder } from '@/lib/orders'
 import { batches, purchases, sales } from '@/lib/db/schema'
 import { getReport, REPORTS, type ReportName } from '@/lib/reports'
 import {
-  adjustStock, dashboard, getSale, getShop, importOpeningStock, listBatches, listRacks, placeBatch, receivePurchase, recordSale, returnSale, returnToSupplier, saveMedicine, searchSellable,
+  adjustStock, dashboard, getSale, getShop, getDebitNote, importOpeningStock, listBatches, listRacks, placeBatch, receivePurchase, recordSale, returnSale, returnToSupplier, saveMedicine, searchSellable,
 } from '@/lib/stock'
 
 const url = process.env.TEST_DATABASE_URL
@@ -401,6 +401,9 @@ it('keeps the reason, and never resells what is unsafe', async () => {
   await back('Too many given', true)
   await returnToSupplier(db, ctx, { supplierId: 1, reason: 'Near expiry', items: [{ batchId: 1, quantity: 3 }] })
   expect((await db.select().from(batches))[0].quantity).toBe(50 - 10 + 2 - 3)
+  const note = (await getDebitNote(db, 'DN-29-30-000001'))!
+  expect(note).toMatchObject({ note: { reason: 'Near expiry', total: note.items[0].item.taxable + note.items[0].item.tax }, items: [{ item: { quantity: 3 }, medicine: { id: m.id }, purchase: { supplierId: 1 } }] })
+  expect(await getDebitNote(db, 'DN-29-30-000002')).toBeNull()
   const [customers_, suppliers_, off] = await report('returns')
   expect(customers_.rows.map((r) => [r[5], r[6]])).toEqual([['Damaged or leaking: wet strip', 2], ['Too many given', 2]])
   expect(suppliers_.rows.map((r) => [r[5], r[6]])).toEqual([['Near expiry', 3]])

@@ -1,15 +1,16 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { DotBill } from '@/components/dot-bill'
+import { DotBill, printedShop } from '@/components/dot-bill'
 import { allowed } from '@/lib/auth'
-import { isDotPaper } from '@/lib/bill-text'
+import { billPages, isDotPaper } from '@/lib/bill-text'
 import { showDay, showExpiry } from '@/lib/dates'
 import { getDb } from '@/lib/db'
 import { showRate } from '@/lib/gst'
 import { showMoney } from '@/lib/money'
 import { pageShop, pageUser } from '@/lib/session'
 import { getSale } from '@/lib/stock'
-import { PrintButton, ReturnForm } from './tools'
+import { PrintButton } from '@/components/print-button'
+import { ReturnForm } from './tools'
 
 export default async function Bill({ params }: { params: Promise<{ id: string }> }) {
   const user = await pageUser()
@@ -36,11 +37,8 @@ export default async function Bill({ params }: { params: Promise<{ id: string }>
   ].filter((p) => !!p) as string[]
   return (
     <>
-      {dot && <DotBill paper={dot} bill={{
-        shop: {
-          name: shop.name, address: [shop.address, shop.phone && `Ph. ${shop.phone}`].filter(Boolean).join(', '),
-          ids: [shop.gstin && `GSTIN ${shop.gstin}`, shop.drugLicence && `D.L. No. ${shop.drugLicence}`].filter(Boolean).join('  '),
-        },
+      {dot && <DotBill paper={dot} pages={(columns) => billPages({
+        shop: printedShop(shop),
         title, invoiceNo: sale.invoiceNo, date: showDay(sale.soldOn), paidBy, note: declaration, people,
         items: items.map(({ item, batch, medicine }) => ({
           name: item.schedule === 'none' ? medicine.name : `${medicine.name} (${item.schedule})`, manufacturer: medicine.manufacturer ?? '', hsn: item.hsn,
@@ -51,7 +49,7 @@ export default async function Bill({ params }: { params: Promise<{ id: string }>
           ...(sale.roundOff ? [['Round off', sale.roundOff] as [string, number]] : []), ['TO PAY Rs.', sale.total],
         ],
         gst: rates.map((r) => ({ rate: showRate(r.rate), taxable: r.taxable, tax: r.tax })), billedBy: by,
-      }} />}
+      }, columns)} />}
       <div className="row no-print" style={{ marginBottom: 14 }}>
         <PrintButton /><Link className="button plain" href="/pos">New bill</Link>
       </div>

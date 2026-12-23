@@ -229,6 +229,18 @@ export async function returnToSupplier(db: Db, ctx: Context, raw: z.input<typeof
   })
 }
 
+/** A debit note by the number in its address, such as DN-26-27-000001. */
+export async function getDebitNote(db: Db, no: string) {
+  const [row] = await db.select({ note: purchaseReturns, supplier: suppliers, by: users.name }).from(purchaseReturns)
+    .innerJoin(suppliers, eq(purchaseReturns.supplierId, suppliers.id)).innerJoin(users, eq(purchaseReturns.createdBy, users.id))
+    .where(sql`replace(${purchaseReturns.debitNoteNo}, '/', '-') = ${no}`)
+  if (!row) return null
+  const items = await db.select({ item: purchaseReturnItems, batch: batches, medicine: medicines, purchase: purchases }).from(purchaseReturnItems)
+    .innerJoin(batches, eq(purchaseReturnItems.batchId, batches.id)).innerJoin(medicines, eq(batches.medicineId, medicines.id))
+    .leftJoin(purchases, eq(batches.purchaseId, purchases.id)).where(eq(purchaseReturnItems.returnId, row.note.id)).orderBy(asc(purchaseReturnItems.id))
+  return { ...row, items }
+}
+
 export const adjustmentInput = z.object({
   batchId: z.number().int(),
   change: z.number().int().refine((n) => n !== 0, 'Change cannot be zero'),

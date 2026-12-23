@@ -6,7 +6,7 @@ import { getDb } from '@/lib/db'
 import { readPeriod } from '@/lib/period'
 import { getReport, isReport } from '@/lib/reports'
 import { pageShop, pageUser } from '@/lib/session'
-import { PrintButton } from '../../sales/[id]/tools'
+import { PrintButton } from '@/components/print-button'
 
 export default async function ReportPage({ params, searchParams }: { params: Promise<{ name: string }>; searchParams: Promise<Record<string, string>> }) {
   const { name } = await params

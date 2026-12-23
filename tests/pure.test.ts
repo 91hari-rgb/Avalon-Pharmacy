@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { billPages, PAGE_LINES, wrap, type BillText } from '@/lib/bill-text'
+import { billPages, debitNotePages, PAGE_LINES, wrap, type BillText } from '@/lib/bill-text'
 import { financialYear, isDay, parseExpiry, today } from '@/lib/dates'
 import { isGstin, taxInside, taxOnTop } from '@/lib/gst'
 import { parseImport } from '@/lib/import'
@@ -149,4 +149,19 @@ it('says where a batch is and where to pick from', () => {
   expect(whereIs({ ...b, storeRoom: 0 }, null)).toBe('Shelf: 100')
   expect([pickFrom(b, 'A1', 40), pickFrom(b, 'A1', 50), pickFrom({ ...b, storeRoom: 100 }, 'A1', 5), pickFrom(b, null, 5)])
     .toEqual(['Rack A1', 'Rack A1, 10 from store room', '5 from store room', ''])
+})
+
+it.each([110, 96])('fits debit notes on the paper at %i columns, and prints every item once', (columns) => {
+  for (let n = 1; n <= 40; n++) {
+    const pages = debitNotePages({
+      shop: { name: 'Shop '.repeat(12), address: 'Long address '.repeat(20), ids: 'GSTIN 32AAPFU0939F1Z4' }, no: 'DN/26-27/000001', date: '23/12/2026', supplier: 'Supplier '.repeat(30), reason: 'Recalled: '.repeat(20),
+      items: Array.from({ length: n }, (_, i) => ({ name: `Item${i} Paracetamol 650 mg extended release tablet`, theirBill: 'INVOICE-123456789 of 05/12/2026', hsn: '30049099', batch: 'BATCH-1234567890', expiry: '06/2028', units: 100000, gst: '18%', taxable: 123456789, amount: 123456789 })),
+      gst: ['GST 5%', 'GST 18%'], taxable: 100, tax: 5, total: 105,
+    }, columns)
+    const all = pages.flat().join('\n')
+    expect(Math.max(...pages.flat().map((l) => l.length))).toBeLessThanOrEqual(columns)
+    expect(Math.max(...pages.map((p) => p.length))).toBeLessThanOrEqual(PAGE_LINES)
+    for (let i = 0; i < n; i++) expect(all.split(`Item${i} `)).toHaveLength(2)
+    expect(all.match(/TOTAL Rs/g)).toHaveLength(1)
+  }
 })

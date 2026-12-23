@@ -1,3 +1,5 @@
+import Link from 'next/link'
+import { debitNotePath } from '@/lib/reasons'
 import { displayRows, type Table } from '@/lib/reports'
 
 const numeric = new Set(['money', 'number', 'rate'])
@@ -5,7 +7,7 @@ const numeric = new Set(['money', 'number', 'rate'])
 export function ReportTable({ table: t }: { table: Table }) {
   const { rows, total } = displayRows(t)
   const cells = (row: string[]) => row.map((v, i) => (
-    <td key={i} className={numeric.has(t.columns[i][1]) ? 'num' : undefined}>{v}</td>
+    <td key={i} className={numeric.has(t.columns[i][1]) ? 'num' : undefined}>{v && t.columns[i][0] === 'Debit note' ? <Link href={debitNotePath(v)}>{v}</Link> : v}</td>
   ))
   return (
     <section className="card">

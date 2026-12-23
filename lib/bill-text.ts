@@ -48,46 +48,34 @@ const bothEnds = (left: string, right: string, width: number) => left.slice(0, w
 
 type Column = [heading: string, width: number, right?: boolean]
 
+interface Sheet {
+  left: string[]
+  right: string[]
+  /** Printed above the table on every page. */
+  intro: string[]
+  layout: Column[]
+  rows: string[][]
+  foot: string[]
+}
+
 /** Returns pages, each a list of lines no wider than `columns` and no longer than PAGE_LINES. */
-export function billPages(b: BillText, columns: number): string[][] {
-  const wide = columns >= 110
-  const fixed: Column[] = [
-    ...(wide ? [['Mfr.', 14] as Column] : []),
-    ['HSN', 8], ['Batch', 12], ['Expiry', 7], ['MRP/pack', 9, true], ['Units', 6, true], ['GST', 5, true], ['Amount', 11, true],
-  ]
-  const name = columns - 4 - fixed.reduce((a, [, w]) => a + w + 1, 0)
-  const layout: Column[] = [['No', 3], ['Medicine', name], ...fixed]
+function sheetPages(s: Sheet, columns: number): string[][] {
   const row = (cells: string[]) => {
-    const wrapped = cells.map((c, i) => wrap(c, layout[i][1]))
+    const wrapped = cells.map((c, i) => wrap(c, s.layout[i][1]))
     return Array.from({ length: Math.max(...wrapped.map((w) => w.length)) }, (_, n) => (
-      layout.map(([, w, right], i) => (right ? (wrapped[i][n] ?? '').padStart(w) : (wrapped[i][n] ?? '').padEnd(w))).join(' ').trimEnd()
+      s.layout.map(([, w, right], i) => (right ? (wrapped[i][n] ?? '').padStart(w) : (wrapped[i][n] ?? '').padEnd(w))).join(' ').trimEnd()
     ))
   }
   const rule = '-'.repeat(columns)
-  const items = b.items.map((i, n) => row([
-    String(n + 1), wide || !i.manufacturer ? i.name : `${i.name} (${i.manufacturer})`, ...(wide ? [i.manufacturer] : []),
-    i.hsn, i.batch, i.expiry, plainMoney(i.mrp), String(i.units), i.gst, plainMoney(i.amount),
-  ]))
-
-  const address = wrap(b.shop.address, columns - 36).slice(0, 2)
-  const left = [b.shop.name.toUpperCase(), ...address, b.shop.ids]
+  const items = s.rows.map(row)
   const head = (page: string) => {
-    const right = [b.title.toUpperCase(), `No. ${b.invoiceNo}`, `Date ${b.date}  ${b.paidBy}`, page]
+    const right = [...s.right, page]
     return [
-      ...Array.from({ length: Math.max(left.length, page ? 4 : 3) }, (_, i) => bothEnds(left[i] ?? '', right[i] ?? '', columns).trimEnd()),
-      ...(b.note ? [b.note.slice(0, columns)] : []),
-      ...b.people.flatMap((p) => wrap(p, columns).slice(0, 2)),
-      rule, ...row(layout.map(([h]) => h)), rule,
+      ...Array.from({ length: Math.max(s.left.length, page ? 4 : 3) }, (_, i) => bothEnds(s.left[i] ?? '', right[i] ?? '', columns).trimEnd()),
+      ...s.intro, rule, ...row(s.layout.map(([h]) => h)), rule,
     ]
   }
-
-  const gst = b.gst.map((g) => `GST ${g.rate} included: taxable ${plainMoney(g.taxable)}, CGST ${plainMoney(g.tax / 2)}, SGST ${plainMoney(g.tax / 2)}`)
-  const totals = b.totals.map(([label, amount]) => `${label.padEnd(10)}${plainMoney(amount).padStart(11)}`)
-  const foot = [
-    rule,
-    ...Array.from({ length: Math.max(gst.length, totals.length) }, (_, i) => bothEnds(gst[i] ?? '', totals[i] ?? '', columns).trimEnd()),
-    '', '', bothEnds(`Billed by ${b.billedBy}`, 'Registered pharmacist / authorised signatory', columns),
-  ]
+  const foot = [rule, ...s.foot]
 
   // One line is kept for "Continued", so a medicine is never split across the perforation.
   const room = PAGE_LINES - head('Page').length
@@ -101,4 +89,69 @@ export function billPages(b: BillText, columns: number): string[][] {
     const last = i === pages.length - 1
     return [...head(pages.length > 1 ? `Page ${i + 1} of ${pages.length}` : ''), ...body, ...(last ? foot : ['Continued on next page'.padStart(columns)])]
   })
+}
+
+const widthOf = (columns: Column[]) => columns.reduce((a, [, w]) => a + w + 1, 0)
+const shopLines = (shop: BillText['shop'], columns: number) => [shop.name.toUpperCase(), ...wrap(shop.address, columns - 36).slice(0, 2), shop.ids]
+const sums = (gst: string[], totals: [string, number][], columns: number) => {
+  const right = totals.map(([label, amount]) => `${label.padEnd(10)}${plainMoney(amount).padStart(11)}`)
+  return Array.from({ length: Math.max(gst.length, right.length) }, (_, i) => bothEnds(gst[i] ?? '', right[i] ?? '', columns).trimEnd())
+}
+
+export function billPages(b: BillText, columns: number): string[][] {
+  const wide = columns >= 110
+  const fixed: Column[] = [
+    ...(wide ? [['Mfr.', 14] as Column] : []),
+    ['HSN', 8], ['Batch', 12], ['Expiry', 7], ['MRP/pack', 9, true], ['Units', 6, true], ['GST', 5, true], ['Amount', 11, true],
+  ]
+  return sheetPages({
+    left: shopLines(b.shop, columns),
+    right: [b.title.toUpperCase(), `No. ${b.invoiceNo}`, `Date ${b.date}  ${b.paidBy}`],
+    intro: [...(b.note ? [b.note.slice(0, columns)] : []), ...b.people.flatMap((p) => wrap(p, columns).slice(0, 2))],
+    layout: [['No', 3], ['Medicine', columns - 4 - widthOf(fixed)], ...fixed],
+    rows: b.items.map((i, n) => [
+      String(n + 1), wide || !i.manufacturer ? i.name : `${i.name} (${i.manufacturer})`, ...(wide ? [i.manufacturer] : []),
+      i.hsn, i.batch, i.expiry, plainMoney(i.mrp), String(i.units), i.gst, plainMoney(i.amount),
+    ]),
+    foot: [
+      ...sums(b.gst.map((g) => `GST ${g.rate} included: taxable ${plainMoney(g.taxable)}, CGST ${plainMoney(g.tax / 2)}, SGST ${plainMoney(g.tax / 2)}`), b.totals, columns),
+      '', '', bothEnds(`Billed by ${b.billedBy}`, 'Registered pharmacist / authorised signatory', columns),
+    ],
+  }, columns)
+}
+
+export interface DebitNoteText {
+  shop: BillText['shop']
+  no: string
+  date: string
+  supplier: string
+  reason: string
+  items: { name: string; theirBill: string; hsn: string; batch: string; expiry: string; units: number; gst: string; taxable: number; amount: number }[]
+  /** One line for each rate, such as "GST 5%: taxable 100.00, CGST 2.50, SGST 2.50". */
+  gst: string[]
+  taxable: number
+  tax: number
+  total: number
+}
+
+export function debitNotePages(d: DebitNoteText, columns: number): string[][] {
+  const wide = columns >= 110
+  const fixed: Column[] = [
+    ...(wide ? [['Your bill', 14] as Column] : []),
+    ['HSN', 8], ['Batch', 12], ['Expiry', 7], ['Units', 6, true], ['Taxable', 11, true], ['GST', 5, true], ['Amount', 11, true],
+  ]
+  return sheetPages({
+    left: shopLines(d.shop, columns),
+    right: ['DEBIT NOTE', `No. ${d.no}`, `Date ${d.date}`],
+    intro: [`To: ${d.supplier}`, ...(d.reason ? [`Goods returned. Reason: ${d.reason}`] : [])].flatMap((p) => wrap(p, columns).slice(0, 2)),
+    layout: [['No', 3], ['Medicine', columns - 4 - widthOf(fixed)], ...fixed],
+    rows: d.items.map((i, n) => [
+      String(n + 1), wide || !i.theirBill ? i.name : `${i.name}, your bill ${i.theirBill}`, ...(wide ? [i.theirBill] : []),
+      i.hsn, i.batch, i.expiry, String(i.units), plainMoney(i.taxable), i.gst, plainMoney(i.amount),
+    ]),
+    foot: [
+      ...sums(d.gst, [['Taxable', d.taxable], ['GST', d.tax], ['TOTAL Rs.', d.total]], columns),
+      '', '', bothEnds(`Goods received by (name, sign, date)`, `For ${d.shop.name}, authorised signatory`.slice(0, columns - 40), columns),
+    ],
+  }, columns)
 }
