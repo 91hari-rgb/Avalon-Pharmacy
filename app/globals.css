@@ -51,6 +51,8 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .results li[aria-selected='true'] { background: var(--tint); }
 .held { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; }
 .held li { display: flex; gap: 6px; }
+.picked { position: sticky; bottom: 12px; display: flex; justify-content: center; margin-bottom: 16px; pointer-events: none; }
+.picked button { pointer-events: auto; }
 .scan { border: 2px solid var(--accent); }
 .scan h2 { font-size: 20px; margin: 0; }
 .scan p { margin: 4px 0; }

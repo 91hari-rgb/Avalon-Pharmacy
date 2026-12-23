@@ -10,6 +10,7 @@ import { pgCode, UserError } from './errors'
 import { isGstin, isGstRate } from './gst'
 import { roundToRupee } from './money'
 import { isInterState, pricePurchaseLine } from './purchase-math'
+import { customerReason } from './reasons'
 import { allocate, priceSale, share } from './sale-math'
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
@@ -193,6 +194,7 @@ export async function receivePurchase(db: Db, ctx: Context, raw: z.input<typeof 
 
 export const purchaseReturnInput = z.object({
   supplierId: z.number().int(),
+  reason: text.min(1, 'Choose a reason').max(200),
   items: z.array(z.object({ batchId: z.number().int(), quantity: count })).min(1, 'Choose at least one batch').max(500),
 })
 
@@ -215,11 +217,11 @@ export async function returnToSupplier(db: Db, ctx: Context, raw: z.input<typeof
         tax: share(row.batch.tax, i.quantity, row.batch.receivedQuantity),
       }
     })
-    for (const l of lines) await move(tx, ctx, l.batchId, 'purchase_return', -l.quantity)
+    for (const l of lines) await move(tx, ctx, l.batchId, 'purchase_return', -l.quantity, input.reason)
     const taxable = lines.reduce((a, l) => a + l.taxable, 0)
     const tax = lines.reduce((a, l) => a + l.tax, 0)
     const [note] = await tx.insert(purchaseReturns).values({
-      debitNoteNo: await nextNumber(tx, 'DN', ctx.today), supplierId: input.supplierId, returnedOn: ctx.today,
+      debitNoteNo: await nextNumber(tx, 'DN', ctx.today), supplierId: input.supplierId, returnedOn: ctx.today, reason: input.reason,
       taxable, tax, total: taxable + tax, createdBy: ctx.userId,
     }).returning()
     await tx.insert(purchaseReturnItems).values(lines.map((l) => ({ ...l, returnId: note.id })))
@@ -425,11 +427,13 @@ export const saleReturnInput = z.object({
   refundMethod: z.enum(['cash', 'upi', 'card', 'credit']),
   /** False when the goods cannot be sold again: they are booked in, then written off. */
   resellable: z.boolean(),
+  reason: text.min(1, 'Choose a reason').max(200),
   items: z.array(z.object({ saleItemId: z.number().int(), quantity: count })).min(1, 'Enter what came back').max(200),
 })
 
 export async function returnSale(db: Db, ctx: Context, raw: z.input<typeof saleReturnInput>) {
   const input = saleReturnInput.parse(raw)
+  if (!customerReason(input.reason).resell && input.resellable) throw new UserError('Medicine returned for that reason cannot be sold again.')
   return db.transaction(async (tx) => {
     const [sale] = await tx.select().from(sales).where(eq(sales.id, input.saleId)).for('update')
     if (!sale) throw new UserError('That bill does not exist.')
@@ -461,11 +465,11 @@ export async function returnSale(db: Db, ctx: Context, raw: z.input<typeof saleR
     const total = allBack ? sale.total - refunded : Math.min(roundToRupee(lines.reduce((a, l) => a + l.net, 0)), sale.total - refunded)
 
     for (const l of lines) {
-      await move(tx, ctx, l.batchId, 'sale_return', l.quantity)
-      if (!input.resellable) await move(tx, ctx, l.batchId, 'write_off', -l.quantity, `Returned on ${sale.invoiceNo}, not resellable`)
+      await move(tx, ctx, l.batchId, 'sale_return', l.quantity, input.reason)
+      if (!input.resellable) await move(tx, ctx, l.batchId, 'write_off', -l.quantity, `${input.reason} (returned on ${sale.invoiceNo})`)
     }
     const [note] = await tx.insert(saleReturns).values({
-      creditNoteNo: await nextNumber(tx, 'CN', ctx.today), saleId: sale.id, returnedOn: ctx.today, refundMethod: input.refundMethod,
+      creditNoteNo: await nextNumber(tx, 'CN', ctx.today), saleId: sale.id, returnedOn: ctx.today, reason: input.reason, refundMethod: input.refundMethod,
       tax: lines.reduce((a, l) => a + l.tax, 0), total, createdBy: ctx.userId,
     }).returning()
     await tx.insert(saleReturnItems).values(lines.map(({ batchId: _, ...l }) => ({ ...l, returnId: note.id })))

@@ -1,9 +1,10 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useRef, useState, useTransition } from 'react'
 import { Message } from '@/components/action-form'
 import { showExpiry } from '@/lib/dates'
 import { showMoney } from '@/lib/money'
+import { needsNote, STOCK_REASONS, withNote } from '@/lib/reasons'
 import { adjustStockAction, placeBatchAction, returnToSupplierAction, type Result } from '../actions'
 
 interface Row {
@@ -14,7 +15,9 @@ interface Row {
 export function BatchTable({ rows, suppliers, racks, today }: { rows: Row[]; racks: string[]; suppliers: { id: number; name: string }[]; today: string }) {
   const [picked, setPicked] = useState<Record<number, string>>({})
   const [supplierId, setSupplierId] = useState('')
-  const [reason, setReason] = useState('')
+  const [choice, setChoice] = useState('')
+  const [note, setNote] = useState('')
+  const act = useRef<HTMLElement>(null)
   const [message, setMessage] = useState<{ ok: boolean; text: string }>()
   const [pending, start] = useTransition()
 
@@ -24,9 +27,13 @@ export function BatchTable({ rows, suppliers, racks, today }: { rows: Row[]; rac
   const sources = [...new Set(chosen.map((r) => r.supplierId).filter((s) => s !== null))]
   const backTo = sources.length === 1 ? String(sources[0]) : supplierId
 
+  const picks = choice || (chosen.length && chosen.every((r) => r.expiryDate < today) ? 'Expired' : '')
+  const reason = withNote(picks, note)
+  const noReason = !picks || needsNote(picks, note)
+
   const run = (work: () => Promise<Result>) => start(async () => {
     const r = await work()
-    if (r.ok) { setPicked({}); setReason('') }
+    if (r.ok) { setPicked({}); setChoice(''); setNote('') }
     setMessage(r.ok ? { ok: true, text: r.data } : { ok: false, text: r.message })
   })
   async function writeOff(): Promise<Result> {
@@ -55,7 +62,12 @@ export function BatchTable({ rows, suppliers, racks, today }: { rows: Row[]; rac
           ))}</tbody>
         </table>
       </section>
-      <section className="card">
+      {chosen.length > 0 && (
+        <div className="picked">
+          <button onClick={() => act.current?.scrollIntoView()}>{chosen.length} picked: move, return or write off</button>
+        </div>
+      )}
+      <section className="card" ref={act}>
         <h2>Move, return, write off or correct</h2>
         {chosen.length === 0 ? <p className="muted">Tick one or more batches above.</p> : (
           <div className="stack">
@@ -79,20 +91,28 @@ export function BatchTable({ rows, suppliers, racks, today }: { rows: Row[]; rac
               </label>
             ))}
             <div className="row">
+              <label>Reason
+                <select value={picks} onChange={(e) => setChoice(e.target.value)}>
+                  <option value="">Choose</option>{STOCK_REASONS.map((r) => <option key={r}>{r}</option>)}
+                </select>
+              </label>
+              <label>Note{picks === 'Other' ? '' : ' (optional)'}<input value={note} maxLength={140} onChange={(e) => setNote(e.target.value)} /></label>
+              {noReason && <span className="muted">{picks ? 'Say what happened in the note.' : 'Choose a reason to go on.'}</span>}
+            </div>
+            <div className="row">
               <label>Supplier
                 <select value={backTo} disabled={sources.length === 1} onChange={(e) => setSupplierId(e.target.value)}>
                   <option value="">Choose</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                 </select>
               </label>
-              <button disabled={pending || !backTo || sources.length > 1} onClick={() => run(() => returnToSupplierAction({
-                supplierId: Number(backTo), items: chosen.map((r) => ({ batchId: r.id, quantity: Number(picked[r.id]) })),
+              <button disabled={pending || noReason || !backTo || sources.length > 1} onClick={() => run(() => returnToSupplierAction({
+                supplierId: Number(backTo), reason, items: chosen.map((r) => ({ batchId: r.id, quantity: Number(picked[r.id]) })),
               }))}>Return to supplier</button>
               {sources.length > 1 && <span className="warn">These came from different suppliers. Return them separately.</span>}
             </div>
             <div className="row">
-              <label>Reason<input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Expired, broken, miscounted" /></label>
-              <button className="plain" disabled={pending || !reason.trim()} onClick={() => confirm('Write off these units? This cannot be undone.') && run(writeOff)}>Write off units</button>
-              {one && <button className="plain" disabled={pending || !reason.trim() || Number(picked[one.id]) === one.quantity}
+              <button className="plain" disabled={pending || noReason} onClick={() => confirm('Write off these units? This cannot be undone.') && run(writeOff)}>Write off units</button>
+              {one && <button className="plain" disabled={pending || noReason || Number(picked[one.id]) === one.quantity}
                 onClick={() => run(() => adjustStockAction({ batchId: one.id, change: Number(picked[one.id]) - one.quantity, kind: 'adjustment', reason }))}>
                 Set count to {picked[one.id] || '…'}
               </button>}

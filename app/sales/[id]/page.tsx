@@ -102,7 +102,7 @@ export default async function Bill({ params }: { params: Promise<{ id: string }>
       {returns.length > 0 && (
         <section className="card no-print">
           <h2>Returns on this bill</h2>
-          {returns.map((r) => <p key={r.id}>{r.creditNoteNo}, {showDay(r.returnedOn)}: {showMoney(r.total)} {r.refundMethod === 'credit' ? 'taken off what the customer owes' : `refunded by ${r.refundMethod === 'upi' ? 'UPI' : r.refundMethod}`}.</p>)}
+          {returns.map((r) => <p key={r.id}>{r.creditNoteNo}, {showDay(r.returnedOn)}: {showMoney(r.total)} {r.refundMethod === 'credit' ? 'taken off what the customer owes' : `refunded by ${r.refundMethod === 'upi' ? 'UPI' : r.refundMethod}`}.{r.reason && ` Reason: ${r.reason}.`}</p>)}
         </section>
       )}
       {allowed(user, 'pharmacist') && items.some((i) => i.returned < i.item.quantity) && (

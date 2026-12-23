@@ -135,7 +135,7 @@ describe('returnSale', () => {
     await receive([{ medicineId: m.id }])
     const sale = await sell([{ medicineId: m.id, quantity: 7 }], 1400, { discount: 33 }) // 14.70 - 0.33 = 14.37
     const item = (await getSale(db, sale.id))!.items[0].item
-    const back = (quantity: number) => returnSale(db, ctx, { saleId: sale.id, refundMethod: 'cash', resellable: true, items: [{ saleItemId: item.id, quantity }] })
+    const back = (quantity: number) => returnSale(db, ctx, { saleId: sale.id, refundMethod: 'cash', resellable: true, reason: 'Not needed any more', items: [{ saleItemId: item.id, quantity }] })
     const notes = [await back(2), await back(2), await back(3)]
     expect(notes.reduce((a, n) => a + n.total, 0)).toBe(1400)
     expect(notes.reduce((a, n) => a + n.tax, 0)).toBe(sale.tax)
@@ -149,7 +149,7 @@ describe('returnSale', () => {
     await receive([{ medicineId: m.id }])
     const sale = await sell([{ medicineId: m.id, quantity: 10 }], 2100)
     const item = (await getSale(db, sale.id))!.items[0].item
-    const go = () => returnSale(db, ctx, { saleId: sale.id, refundMethod: 'upi', resellable: false, items: [{ saleItemId: item.id, quantity: 10 }] })
+    const go = () => returnSale(db, ctx, { saleId: sale.id, refundMethod: 'upi', resellable: false, reason: 'Expired', items: [{ saleItemId: item.id, quantity: 10 }] })
     const results = await Promise.allSettled([go(), go()])
     expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected'])
     expect(await stockLeft()).toEqual([0])
@@ -182,9 +182,9 @@ describe('receivePurchase', () => {
 it('sends stock back only to the supplier it came from', async () => {
   const m = await medicine()
   await receive([{ medicineId: m.id }])
-  await expect(returnToSupplier(db, ctx, { supplierId: 2, items: [{ batchId: 1, quantity: 5 }] })).rejects.toThrow('different supplier')
-  await expect(returnToSupplier(db, ctx, { supplierId: 1, items: [{ batchId: 1, quantity: 11 }] })).rejects.toThrow('not that much left')
-  expect(await returnToSupplier(db, ctx, { supplierId: 1, items: [{ batchId: 1, quantity: 5 }] })).toMatchObject({ taxable: 500, tax: 25, debitNoteNo: 'DN/29-30/000001' })
+  await expect(returnToSupplier(db, ctx, { reason: 'Near expiry', supplierId: 2, items: [{ batchId: 1, quantity: 5 }] })).rejects.toThrow('different supplier')
+  await expect(returnToSupplier(db, ctx, { reason: 'Near expiry', supplierId: 1, items: [{ batchId: 1, quantity: 11 }] })).rejects.toThrow('not that much left')
+  expect(await returnToSupplier(db, ctx, { reason: 'Near expiry', supplierId: 1, items: [{ batchId: 1, quantity: 5 }] })).toMatchObject({ taxable: 500, tax: 25, debitNoteNo: 'DN/29-30/000001' })
   expect((await supplierDues(db)).find((s) => s.party.name === 'Local')!.due).toBe(525)
 })
 
@@ -195,8 +195,8 @@ it('tracks customer credit through sale, return and payment', async () => {
   const sale = await sell([{ medicineId: m.id, quantity: 20 }], 4200, { paymentMethod: 'credit', customerName: 'Asha', customerPhone: '9000000001' })
   const item = (await getSale(db, sale.id))!.items[0].item
   const items = [{ saleItemId: item.id, quantity: 10 }]
-  await expect(returnSale(db, ctx, { saleId: sale.id, refundMethod: 'cash', resellable: true, items })).rejects.toThrow('comes off what')
-  await returnSale(db, ctx, { saleId: sale.id, refundMethod: 'credit', resellable: true, items })
+  await expect(returnSale(db, ctx, { saleId: sale.id, refundMethod: 'cash', resellable: true, reason: 'Not needed any more', items })).rejects.toThrow('comes off what')
+  await returnSale(db, ctx, { saleId: sale.id, refundMethod: 'credit', resellable: true, reason: 'Not needed any more', items })
   await recordPayment(db, ctx, { party: 'customer', partyId: 1, amount: 1000, method: 'cash', paidOn: NOW })
   expect((await customerDues(db))[0].due).toBe(1100)
   const [cash] = await report('day')
@@ -209,7 +209,7 @@ it('works out GST across purchases, sales, returns and write-offs', async () => 
   await receive([{ medicineId: m.id, packs: 10, batchNo: 'IG', expiryDate: '2031-01-31' }], undefined, { supplierId: 2 }) // IGST 5.00
   const sale = await sell([{ medicineId: m.id, quantity: 50 }], 10500) // GST 5.00
   const item = (await getSale(db, sale.id))!.items[0].item
-  await returnSale(db, ctx, { saleId: sale.id, refundMethod: 'cash', resellable: true, items: [{ saleItemId: item.id, quantity: 10 }] }) // -1.00
+  await returnSale(db, ctx, { saleId: sale.id, refundMethod: 'cash', resellable: true, reason: 'Not needed any more', items: [{ saleItemId: item.id, quantity: 10 }] }) // -1.00
   await adjustStock(db, ctx, { batchId: 1, change: -20, kind: 'write_off', reason: 'Damaged' }) // 1.00 to give back
   const [estimate, output, input] = await report('gst')
   expect(output.rows).toEqual([[500, 8000, 200, 200]])
@@ -225,8 +225,8 @@ it('runs every report, with a value for every column', async () => {
   const m = await medicine()
   await receive([{ medicineId: m.id, packs: 5, expiryDate: '2029-07-31' }])
   const sale = await sell([{ medicineId: m.id, quantity: 10 }], 2100, { customerName: 'Clinic', customerGstin: KERALA, customerPhone: '9000000002', paymentMethod: 'credit' })
-  await returnSale(db, ctx, { saleId: sale.id, refundMethod: 'credit', resellable: false, items: [{ saleItemId: 1, quantity: 5 }] })
-  await returnToSupplier(db, ctx, { supplierId: 1, items: [{ batchId: 1, quantity: 5 }] })
+  await returnSale(db, ctx, { saleId: sale.id, refundMethod: 'credit', resellable: false, reason: 'Expired', items: [{ saleItemId: 1, quantity: 5 }] })
+  await returnToSupplier(db, ctx, { reason: 'Near expiry', supplierId: 1, items: [{ batchId: 1, quantity: 5 }] })
   for (const name of Object.keys(REPORTS) as ReportName[]) {
     for (const t of await report(name)) for (const row of t.rows) expect(row, `${name}: ${t.title}`).toHaveLength(t.columns.length)
   }
@@ -318,7 +318,7 @@ describe('purchase orders', () => {
     expect(await ask(15)).toEqual([['A', 1], ['New', 1]])
     await cancelOrder(db, order.id)
     await expect(cancelOrder(db, order.id)).rejects.toThrow('Only an open order')
-    await returnSale(db, ctx, { saleId: sale.id, refundMethod: 'cash', resellable: true, items: [{ saleItemId: 1, quantity: 70 }] })
+    await returnSale(db, ctx, { saleId: sale.id, refundMethod: 'cash', resellable: true, reason: 'Not needed any more', items: [{ saleItemId: 1, quantity: 70 }] })
     expect(await ask(15)).toEqual([['B', 1], ['New', 1]])
   })
   it('is closed once by the invoice it arrives on', async () => {
@@ -353,7 +353,7 @@ it('sorts slow stock by how long it has gone unsold', async () => {
   await sellOn('2029-06-10', 'Slow', 5)
   await sellOn('2029-06-10', 'Quick', 60)
   const back = await sellOn('2029-06-10', 'Returned', 2)
-  await returnSale(db, ctx, { saleId: back.id, refundMethod: 'cash', resellable: true, items: [{ saleItemId: (await getSale(db, back.id))!.items[0].item.id, quantity: 2 }] })
+  await returnSale(db, ctx, { saleId: back.id, refundMethod: 'cash', resellable: true, reason: 'Not needed any more', items: [{ saleItemId: (await getSale(db, back.id))!.items[0].item.id, quantity: 2 }] })
   const tables = await report('slow')
   expect(tables.map((t) => t.rows.map((r) => r[0]))).toEqual([['Never sold', 'Returned'], ['Sold 60 days ago'], ['Sold 59 days ago'], ['Slow seller']])
   expect(tables[3].rows[0]).toEqual(['Slow seller', null, '2031-01-31', 5, 95, 9500])
@@ -379,7 +379,7 @@ describe('where stock is kept', () => {
     expect(await places()).toEqual([[null, 40, 30]])
     await sell([{ medicineId: m.id, quantity: 25 }], 5300)
     expect(await places()).toEqual([[null, 15, 15]])
-    await returnSale(db, ctx, { saleId: sale.id, refundMethod: 'cash', resellable: true, items: [{ saleItemId: 1, quantity: 10 }] })
+    await returnSale(db, ctx, { saleId: sale.id, refundMethod: 'cash', resellable: true, reason: 'Not needed any more', items: [{ saleItemId: 1, quantity: 10 }] })
     expect(await places()).toEqual([[null, 25, 15]])
     await placeBatch(db, { batchId: 1, rack: 'B2', storeRoom: 5 })
     expect(await places()).toEqual([['B2', 25, 5]])
@@ -387,4 +387,22 @@ describe('where stock is kept', () => {
     expect(await places()).toEqual([[null, 25, 0]])
     await expect(placeBatch(db, { batchId: 1, rack: 'A1', storeRoom: 26 })).rejects.toThrow('not that many')
   })
+})
+
+it('keeps the reason, and never resells what is unsafe', async () => {
+  const m = await medicine()
+  await receive([{ medicineId: m.id, packs: 5 }])
+  const sale = await sell([{ medicineId: m.id, quantity: 10 }], 2100)
+  const back = (reason: string, resellable: boolean) => returnSale(db, ctx, { saleId: sale.id, refundMethod: 'cash', resellable, reason, items: [{ saleItemId: 1, quantity: 2 }] })
+  await expect(back('Damaged or leaking: wet strip', true)).rejects.toThrow('cannot be sold again')
+  await expect(back('Other', true)).rejects.toThrow('Choose a reason')
+  await expect(back('Because', false)).rejects.toThrow('Choose a reason')
+  await back('Damaged or leaking: wet strip', false)
+  await back('Too many given', true)
+  await returnToSupplier(db, ctx, { supplierId: 1, reason: 'Near expiry', items: [{ batchId: 1, quantity: 3 }] })
+  expect((await db.select().from(batches))[0].quantity).toBe(50 - 10 + 2 - 3)
+  const [customers_, suppliers_, off] = await report('returns')
+  expect(customers_.rows.map((r) => [r[5], r[6]])).toEqual([['Damaged or leaking: wet strip', 2], ['Too many given', 2]])
+  expect(suppliers_.rows.map((r) => [r[5], r[6]])).toEqual([['Near expiry', 3]])
+  expect(off.rows.map((r) => [r[3], r[4]])).toEqual([[`Damaged or leaking: wet strip (returned on ${sale.invoiceNo})`, 2]])
 })

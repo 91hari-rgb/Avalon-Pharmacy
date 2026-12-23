@@ -242,6 +242,8 @@ export const saleReturns = pgTable('sale_returns', {
   id: id(),
   creditNoteNo: text('credit_note_no').notNull().unique(),
   saleId: integer('sale_id').notNull().references(() => sales.id),
+  /** Empty on returns made before reasons were recorded. */
+  reason: text('reason'),
   returnedOn: date('returned_on').notNull(),
   /** 'credit' takes it off what the customer owes. */
   refundMethod: paymentMethod('refund_method').notNull(),
@@ -269,6 +271,8 @@ export const purchaseReturns = pgTable('purchase_returns', {
   id: id(),
   debitNoteNo: text('debit_note_no').notNull().unique(),
   supplierId: integer('supplier_id').notNull().references(() => suppliers.id),
+  /** Empty on returns made before reasons were recorded. */
+  reason: text('reason'),
   returnedOn: date('returned_on').notNull(),
   taxable: money('taxable').notNull(),
   tax: money('tax').notNull(),

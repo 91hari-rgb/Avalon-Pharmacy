@@ -287,6 +287,25 @@ export const REPORTS = {
         .map(({ medicine: m, available }) => [m.name, m.manufacturer, available, m.reorderLevel]),
     }],
   },
+  returns: {
+    title: 'Returns and write-offs', role: 'pharmacist', dated: true, about: 'What came back, what went back and what was written off, with the reason.',
+    run: async (db, p) => [
+      withTotal(await table(db, 'From customers', [['Date', 'day'], ['Credit note', 'text'], ['Bill no.', 'text'], ['Medicine', 'text'], ['Batch', 'text'], ['Reason', 'text'], ['Units', 'number'], ['Value', 'money'], ['By', 'text']], sql`
+        select n.returned_on::text, n.credit_note_no, s.invoice_no, m.name, b.batch_no, n.reason, r.quantity, r.net, u.name as by
+        from sale_returns n join sales s on s.id = n.sale_id join sale_return_items r on r.return_id = n.id join sale_items i on i.id = r.sale_item_id
+        join batches b on b.id = i.batch_id join medicines m on m.id = b.medicine_id join users u on u.id = n.created_by
+        where n.returned_on between ${p.from} and ${p.to} order by r.id`)),
+      withTotal(await table(db, 'To suppliers', [['Date', 'day'], ['Debit note', 'text'], ['Supplier', 'text'], ['Medicine', 'text'], ['Batch', 'text'], ['Reason', 'text'], ['Units', 'number'], ['Value', 'money'], ['By', 'text']], sql`
+        select n.returned_on::text, n.debit_note_no, s.name, m.name as medicine, b.batch_no, n.reason, r.quantity, r.taxable + r.tax as value, u.name as by
+        from purchase_returns n join suppliers s on s.id = n.supplier_id join purchase_return_items r on r.return_id = n.id
+        join batches b on b.id = r.batch_id join medicines m on m.id = b.medicine_id join users u on u.id = n.created_by
+        where n.returned_on between ${p.from} and ${p.to} order by r.id`)),
+      withTotal(await table(db, 'Written off', [['Date', 'day'], ['Medicine', 'text'], ['Batch', 'text'], ['Reason', 'text'], ['Units', 'number'], ['By', 'text']], sql`
+        select v.moved_on::text, m.name, b.batch_no, v.reason, -v.quantity as units, u.name as by
+        from stock_movements v join batches b on b.id = v.batch_id join medicines m on m.id = b.medicine_id join users u on u.id = v.created_by
+        where v.type = 'write_off' and v.moved_on between ${p.from} and ${p.to} order by v.id`)),
+    ],
+  },
   adjustments: {
     title: 'Write-offs and corrections', role: 'owner', dated: true, about: 'Stock changed by hand, with who did it and why.',
     run: async (db, p) => [await table(db, 'Stock changed by hand', [['Date', 'day'], ['Medicine', 'text'], ['Batch', 'text'], ['Change', 'number'], ['Value at cost', 'money'], ['Reason', 'text'], ['By', 'text']], sql`

@@ -9,7 +9,7 @@ Billing, purchases, stock, GST and accounts for a retail pharmacy in Kerala.
 | Area | Included |
 | --- | --- |
 | Billing | Scan or type a medicine to see its details, stock and price before adding it. Loose tablets, soonest expiry sold first, discount, cash/UPI/card/credit, printable GST bill. Hold a bill (F9) to serve someone else |
-| Returns | Customer returns with credit notes, supplier returns with debit notes |
+| Returns | Customer returns with credit notes, supplier returns with debit notes, and write-offs, each with a reason. Start from the Returns page |
 | Orders | Suggested from recent sales, stock and reorder level; printable; become the purchase entry when goods arrive |
 | Purchases | Free packs, trade discount, CGST/SGST or IGST, check against the printed total |
 | Stock | By batch, expiry and place (rack or row, and how much is in the store room), reorder list, write-offs, count corrections, history of every change |
@@ -95,6 +95,7 @@ Settings has a stock import. It takes a CSV with one row per batch, and tells yo
 - An expiry of 06/27 means the medicine can be sold until 30 June 2027.
 - Bill numbers restart each April, for example `AP/26-27/000001`. Saved bills cannot be edited; use a return.
 - Sales take stock from the shelf first, then the store room. To move stock, tick the batch on the Stock page.
+- Medicine a customer returns as expired, damaged, recalled, or after side effects or a quality complaint is always written off, never put back on sale.
 - A held bill does not reserve stock, and stays held until it is charged or discarded.
 - Order suggestions use average sales over the last 30 days, less stock in date and packs already on order.
 - An order closes when its invoice is entered. Anything short is suggested again next time.
