@@ -20,9 +20,9 @@ export interface BillText {
   paidBy: string
   note?: string
   people: string[]
-  items: { name: string; manufacturer: string; hsn: string; batch: string; expiry: string; mrp: number; units: number; gst: string; amount: number }[]
+  items: { name: string; manufacturer: string; hsn: string; batch: string; expiry: string; mrp: number; units: number; gst: string; discount: number; amount: number }[]
   totals: [label: string, amount: number][]
-  gst: { rate: string; taxable: number; tax: number }[]
+  gst: { rate: string; half: string; taxable: number; tax: number }[]
   billedBy: string
 }
 
@@ -100,9 +100,10 @@ const sums = (gst: string[], totals: [string, number][], columns: number) => {
 
 export function billPages(b: BillText, columns: number): string[][] {
   const wide = columns >= 110
+  const off = b.items.some((i) => i.discount > 0)
   const fixed: Column[] = [
-    ...(wide ? [['Mfr.', 14] as Column] : []),
-    ['HSN', 8], ['Batch', 12], ['Expiry', 7], ['MRP/pack', 9, true], ['Units', 6, true], ['GST', 5, true], ['Amount', 11, true],
+    ...(wide ? [['Mfr.', off ? 10 : 14] as Column] : []),
+    ['HSN', 8], ['Batch', 12], ['Expiry', 7], ['MRP/pack', 9, true], ['Units', 6, true], ['GST', 5, true], ...(off ? [['Discount', 9, true] as Column] : []), ['Amount', 11, true],
   ]
   return sheetPages({
     left: shopLines(b.shop, columns),
@@ -111,10 +112,10 @@ export function billPages(b: BillText, columns: number): string[][] {
     layout: [['No', 3], ['Medicine', columns - 4 - widthOf(fixed)], ...fixed],
     rows: b.items.map((i, n) => [
       String(n + 1), wide || !i.manufacturer ? i.name : `${i.name} (${i.manufacturer})`, ...(wide ? [i.manufacturer] : []),
-      i.hsn, i.batch, i.expiry, plainMoney(i.mrp), String(i.units), i.gst, plainMoney(i.amount),
+      i.hsn, i.batch, i.expiry, plainMoney(i.mrp), String(i.units), i.gst, ...(off ? [plainMoney(i.discount)] : []), plainMoney(i.amount),
     ]),
     foot: [
-      ...sums(b.gst.map((g) => `GST ${g.rate} included: taxable ${plainMoney(g.taxable)}, CGST ${plainMoney(g.tax / 2)}, SGST ${plainMoney(g.tax / 2)}`), b.totals, columns),
+      ...sums(b.gst.map((g) => `GST ${g.rate} incl: taxable ${plainMoney(g.taxable)}, CGST ${g.half} ${plainMoney(g.tax / 2)}, SGST ${g.half} ${plainMoney(g.tax / 2)}`), b.totals, columns),
       '', '', bothEnds(`Billed by ${b.billedBy}`, 'Registered pharmacist / authorised signatory', columns),
     ],
   }, columns)

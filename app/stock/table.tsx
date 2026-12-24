@@ -84,7 +84,7 @@ export function BatchTable({ rows, suppliers, racks, today }: { rows: Row[]; rac
                 <label>Rack or row<input name="rack" list="racks" className="short" defaultValue={one.rack ?? ''} /></label>
                 <label>Units in store room (of {one.quantity})<input name="storeRoom" type="number" min="0" max={one.quantity} defaultValue={one.storeRoom} required /></label>
                 <button disabled={pending}>Save place</button>
-                <span className="muted">To refill the shelf, lower the store room number.</span>
+                <span className="muted">To refill the shelf, use the Refill shelf page or lower this number. Both are recorded.</span>
               </form>
             )}
             {chosen.map((r) => (

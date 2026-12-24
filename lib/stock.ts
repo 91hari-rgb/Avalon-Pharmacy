@@ -4,8 +4,9 @@ import { addDays, financialYear, isDay } from './dates'
 import type { Db } from './db'
 import {
   batches, counters, customers, heldBills, medicines, purchaseOrders, purchaseReturnItems, purchaseReturns, purchases,
-  saleItems, saleReturnItems, saleReturns, sales, shop, stockMovements, suppliers, users,
+  saleItems, saleReturnItems, saleReturns, sales, shop, stockMovements, storeMoves, suppliers, users,
 } from './db/schema'
+import { parseAbha } from './abha'
 import { pgCode, UserError } from './errors'
 import { GST_RATES, isGstin, showRate } from './gst'
 import { roundToRupee } from './money'
@@ -22,6 +23,12 @@ const text = z.string().trim()
 export const optionalText = text.max(300).nullish().transform((v) => v || null)
 export const optionalGstin = text.toUpperCase().nullish().transform((v) => v || null)
   .refine((v) => v === null || isGstin(v), 'That GSTIN is not valid. Check it against the bill')
+const optionalAbha = text.nullish().transform((v, c) => {
+  if (!v) return null
+  const abha = parseAbha(v)
+  if (!abha) c.addIssue('ABHA must be 14 digits, or an address ending in @abdm')
+  return abha
+})
 export const day = z.string().refine(isDay, 'Enter a valid date')
 const rack = text.max(40).toUpperCase().nullish().transform((v) => v || null)
 const count = z.number().int('Use whole numbers').positive('Must be above zero').max(1_000_000)
@@ -59,6 +66,7 @@ export async function nextNumber(tx: Tx, series: string, today: string) {
 async function move(
   tx: Tx, ctx: Context, batchId: number, type: typeof stockMovements.$inferInsert['type'], quantity: number, reason?: string,
 ) {
+  const [before] = await tx.select({ storeRoom: batches.storeRoom }).from(batches).where(eq(batches.id, batchId)).for('update')
   const [batch] = await tx.update(batches).set({
     quantity: sql`${batches.quantity} + ${quantity}`,
     // Stock leaves the shelf first, and the store room only once the shelf is empty.
@@ -67,7 +75,12 @@ async function move(
     .where(and(eq(batches.id, batchId), gte(sql`${batches.quantity} + ${quantity}`, 0))).returning()
   if (!batch) throw new UserError('There is not that much left in the batch. Refresh and check the quantity.')
   await tx.insert(stockMovements).values({ batchId, type, quantity, reason, movedOn: ctx.today, createdBy: ctx.userId })
+  await logStore(tx, ctx, batch, batch.storeRoom - before.storeRoom, type === 'sale' ? 'sold' : 'removed')
   return batch
+}
+
+async function logStore(tx: Tx, ctx: Context, batch: { id: number; storeRoom: number }, change: number, why: typeof storeMoves.$inferInsert['why']) {
+  if (change) await tx.insert(storeMoves).values({ batchId: batch.id, change, left: batch.storeRoom, why, movedOn: ctx.today, createdBy: ctx.userId })
 }
 
 // ---------- Medicines ----------
@@ -83,6 +96,7 @@ export const medicineInput = z.object({
   schedule: z.enum(['none', 'H', 'H1', 'X']),
   unitsPerPack: count,
   reorderLevel: z.number().int().min(0).max(1_000_000),
+  shelfLevel: z.number().int().min(0).max(1_000_000).default(0),
 })
 
 export async function saveMedicine(db: Db, raw: z.input<typeof medicineInput>, id?: number) {
@@ -194,6 +208,7 @@ export async function receivePurchase(db: Db, ctx: Context, raw: z.input<typeof 
       await tx.insert(stockMovements).values(created.map((b) => (
         { batchId: b.id, type: 'purchase' as const, quantity: b.quantity, movedOn: ctx.today, createdBy: ctx.userId }
       )))
+      for (const b of created) await logStore(tx, ctx, b, b.storeRoom, 'received')
       return purchase
     })
   } catch (e) {
@@ -266,13 +281,17 @@ export async function adjustStock(db: Db, ctx: Context, raw: z.input<typeof adju
 export const placeInput = z.object({ batchId: z.number().int(), rack, storeRoom: z.number().int('Use whole numbers').min(0) })
 
 /** Records where a batch is kept. The amount in stock does not change. */
-export async function placeBatch(db: Db, raw: z.input<typeof placeInput>) {
+export async function placeBatch(db: Db, ctx: Context, raw: z.input<typeof placeInput>) {
   const p = placeInput.parse(raw)
   const [usual] = await db.select({ rack: medicines.rack }).from(batches).innerJoin(medicines, eq(batches.medicineId, medicines.id)).where(eq(batches.id, p.batchId))
-  const [batch] = await db.update(batches).set({ rack: p.rack === usual?.rack ? null : p.rack, storeRoom: p.storeRoom })
-    .where(and(eq(batches.id, p.batchId), gte(batches.quantity, p.storeRoom))).returning()
-  if (!batch) throw new UserError('There are not that many units left in the batch.')
-  return batch
+  return db.transaction(async (tx) => {
+    const [before] = await tx.select().from(batches).where(eq(batches.id, p.batchId)).for('update')
+    if (!before || before.quantity < p.storeRoom) throw new UserError('There are not that many units left in the batch.')
+    const [batch] = await tx.update(batches).set({ rack: p.rack === usual?.rack ? null : p.rack, storeRoom: p.storeRoom }).where(eq(batches.id, p.batchId)).returning()
+    const change = batch.storeRoom - before.storeRoom
+    await logStore(tx, ctx, batch, change, change < 0 ? 'refill' : 'put_back')
+    return batch
+  })
 }
 
 /** Racks already in use, offered as suggestions. */
@@ -337,6 +356,7 @@ export async function importOpeningStock(db: Db, ctx: Context, raw: z.input<type
         rack: r.rack === medicine.rack ? null : r.rack, storeRoom: r.storeRoom,
       }).returning()
       await tx.insert(stockMovements).values({ batchId: batch.id, type: 'opening', quantity: r.units, movedOn: ctx.today, createdBy: ctx.userId })
+      await logStore(tx, ctx, batch, batch.storeRoom, 'received')
     }
     return { batches: rows.length, medicines: added }
   })
@@ -350,6 +370,7 @@ export const saleInput = z.object({
   customerName: optionalText,
   customerAddress: optionalText,
   customerGstin: optionalGstin,
+  customerAbha: optionalAbha,
   doctorName: optionalText,
   doctorAddress: optionalText,
   paymentMethod: z.enum(['cash', 'upi', 'card', 'credit']),
@@ -364,6 +385,7 @@ export async function recordSale(db: Db, ctx: Context, raw: z.input<typeof saleI
   if (input.paymentMethod === 'credit' && !(input.customerPhone && input.customerName)) {
     throw new UserError('A credit bill needs the customer’s name and phone number.')
   }
+  if (input.customerAbha && !input.customerName) throw new UserError('Enter the patient’s name with their ABHA.')
   const wanted = new Map<number, number>()
   for (const i of input.items) wanted.set(i.medicineId, (wanted.get(i.medicineId) ?? 0) + i.quantity)
   const ids = [...wanted.keys()]
@@ -417,13 +439,15 @@ export async function recordSale(db: Db, ctx: Context, raw: z.input<typeof saleI
     let customerId: number | null = null
     if (input.customerPhone && input.customerName) {
       const [c] = await tx.insert(customers).values({
-        name: input.customerName, phone: input.customerPhone, address: input.customerAddress, gstin: input.customerGstin,
+        name: input.customerName, phone: input.customerPhone, address: input.customerAddress, gstin: input.customerGstin, abha: input.customerAbha,
       }).onConflictDoUpdate({
         target: customers.phone,
         set: {
           name: input.customerName,
           address: sql`coalesce(${input.customerAddress}, ${customers.address})`,
           gstin: sql`coalesce(${input.customerGstin}, ${customers.gstin})`,
+          // Another person on the same phone must not get this one's ABHA.
+          abha: sql`coalesce(${input.customerAbha}, case when lower(${customers.name}) = lower(${input.customerName}) then ${customers.abha} end)`,
         },
       }).returning()
       customerId = c.id
@@ -433,7 +457,7 @@ export async function recordSale(db: Db, ctx: Context, raw: z.input<typeof saleI
     // Numbered last, because it makes other sales queue until this one commits.
     const [sale] = await tx.insert(sales).values({
       requestId: input.requestId, invoiceNo: await nextNumber(tx, us.invoicePrefix, ctx.today), soldOn: ctx.today, customerId,
-      customerName: input.customerName, customerAddress: input.customerAddress, customerGstin: input.customerGstin,
+      customerName: input.customerName, customerAddress: input.customerAddress, customerGstin: input.customerGstin, customerAbha: input.customerAbha,
       doctorName: input.doctorName, doctorAddress: input.doctorAddress, paymentMethod: input.paymentMethod,
       subtotal: bill.subtotal, discount: bill.discount, tax: bill.tax, roundOff: bill.roundOff, total: bill.total, createdBy: ctx.userId,
     }).returning()
@@ -579,7 +603,7 @@ export async function dashboard(db: Db, today: string) {
 export async function findSales(db: Db, query: string) {
   const q = query.trim()
   return db.select().from(sales)
-    .where(q ? or(ilike(sales.invoiceNo, contains(q)), ilike(sales.customerName, contains(q)), ilike(sales.doctorName, contains(q))) : undefined)
+    .where(q ? or(ilike(sales.invoiceNo, contains(q)), ilike(sales.customerName, contains(q)), ilike(sales.doctorName, contains(q)), eq(sales.customerAbha, parseAbha(q) ?? q)) : undefined)
     .orderBy(desc(sales.id)).limit(100)
 }
 

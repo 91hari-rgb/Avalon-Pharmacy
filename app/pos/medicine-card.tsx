@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { showExpiry } from '@/lib/dates'
 import { UserError } from '@/lib/errors'
-import { showRate } from '@/lib/gst'
+import { showRate, showSplit } from '@/lib/gst'
 import { showMoney } from '@/lib/money'
 import { whereIs } from '@/lib/place'
 import { readScanQuantity } from '@/lib/scan'
@@ -60,7 +60,7 @@ export function MedicineCard({ medicine: m, onBill, today, onAdd, onCancel }: {
       <div className="bill-head">
         <div>
           <h2>{m.name}{m.schedule !== 'none' && <span className="warn"> Schedule {m.schedule}, prescription needed</span>}</h2>
-          <p className="muted">{[m.genericName, m.manufacturer, m.rack && `Rack ${m.rack}`, `${m.unitsPerPack} per pack`, `GST ${showRate(m.taxBps)}`].filter(Boolean).join(', ')}</p>
+          <p className="muted">{[m.genericName, m.manufacturer, m.rack && `Rack ${m.rack}`, `${m.unitsPerPack} per pack`, m.taxBps ? `GST ${showRate(m.taxBps)} (${showSplit(m.taxBps)})` : 'GST 0%'].filter(Boolean).join(', ')}</p>
         </div>
         <dl>
           <div><dt>{stock ? 'In stock' : 'Availability'}</dt><dd className={stock ? undefined : 'bad'}>{stock ? `${stock} units left` : 'Out of stock'}</dd></div>

@@ -1,7 +1,7 @@
-import { asc, eq, sql } from 'drizzle-orm'
+import { asc, desc, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Db } from './db'
-import { customers, payments, shop, suppliers } from './db/schema'
+import { customers, payments, sales, shop, suppliers } from './db/schema'
 import { pgCode, UserError } from './errors'
 import { amount, day, optionalGstin, optionalText, type Context } from './stock'
 
@@ -76,4 +76,11 @@ export async function supplierDues(db: Db) {
 
 export async function customerByPhone(db: Db, phone: string) {
   return (await db.select().from(customers).where(eq(customers.phone, phone)))[0] ?? null
+}
+
+/** The person last billed with this ABHA. */
+export async function patientByAbha(db: Db, abha: string) {
+  const [row] = await db.select({ name: sales.customerName, address: sales.customerAddress, phone: customers.phone }).from(sales)
+    .leftJoin(customers, eq(sales.customerId, customers.id)).where(eq(sales.customerAbha, abha)).orderBy(desc(sales.id)).limit(1)
+  return row ?? null
 }

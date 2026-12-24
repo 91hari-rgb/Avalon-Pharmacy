@@ -4,13 +4,15 @@ import { revalidatePath } from 'next/cache'
 import { cookies, headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { ZodError, type z } from 'zod'
-import { addSupplier, customerByPhone, recordPayment, saveShop, type shopInput } from '@/lib/accounts'
+import { addSupplier, customerByPhone, patientByAbha, recordPayment, saveShop, type shopInput } from '@/lib/accounts'
 import { addUser, allowed, setActive, setPassword, signIn, signOut, type Role, type User } from '@/lib/auth'
 import { showMoney, parseMoney } from '@/lib/money'
 import { showDay, today } from '@/lib/dates'
 import { getDb } from '@/lib/db'
 import { UserError } from '@/lib/errors'
+import { parseAbha } from '@/lib/abha'
 import { parseRate } from '@/lib/gst'
+import { refillShelf } from '@/lib/shelf'
 import { addRate, applyDueRates, cancelRateChange, changeRate, removeRate, undoRateChange, type rateChangeInput } from '@/lib/gst-changes'
 import { discardBill, holdBill, openHeldBill, type heldInput } from '@/lib/held'
 import { parseImport } from '@/lib/import'
@@ -154,7 +156,7 @@ export async function saveMedicineAction(f: FormData) {
     const m = await saveMedicine(getDb(), {
       name: field(f, 'name'), genericName: field(f, 'genericName'), manufacturer: field(f, 'manufacturer'), barcode: field(f, 'barcode'), rack: field(f, 'rack'),
       hsn: field(f, 'hsn'), taxBps: Number(field(f, 'taxBps')), schedule: field(f, 'schedule') as 'none',
-      unitsPerPack: Number(field(f, 'unitsPerPack')), reorderLevel: Number(field(f, 'reorderLevel')),
+      unitsPerPack: Number(field(f, 'unitsPerPack')), reorderLevel: Number(field(f, 'reorderLevel')), shelfLevel: Number(field(f, 'shelfLevel')),
     }, id ? Number(id) : undefined)
     return `${m.name} saved.`
   })
@@ -183,7 +185,14 @@ export async function adjustStockAction(input: z.input<typeof adjustmentInput>) 
 }
 
 export async function placeBatchAction(input: z.input<typeof placeInput>) {
-  return as('pharmacist', async () => { const b = await placeBatch(getDb(), input); return `Saved. Batch ${b.batchNo} has ${b.quantity - b.storeRoom} units on the shelf and ${b.storeRoom} in the store room.` })
+  return as('pharmacist', async (ctx) => { const b = await placeBatch(getDb(), ctx, input); return `Saved. Batch ${b.batchNo} has ${b.quantity - b.storeRoom} units on the shelf and ${b.storeRoom} in the store room.` })
+}
+
+export async function refillShelfAction(f: FormData) {
+  return as('cashier', async (ctx) => {
+    const b = await refillShelf(getDb(), ctx, { batchId: Number(field(f, 'batchId')), quantity: Number(field(f, 'quantity')) })
+    return `Moved. ${b.storeRoom} left in the store room.`
+  })
 }
 
 // ---------- Selling ----------
@@ -215,7 +224,12 @@ export async function discardHeldAction(id: string) {
 export async function customerAction(phone: string) {
   await need('cashier')
   const c = await customerByPhone(getDb(), String(phone))
-  return c && { name: c.name, address: c.address, gstin: c.gstin }
+  return c && { name: c.name, address: c.address, gstin: c.gstin, abha: c.abha }
+}
+export async function patientAction(abha: string) {
+  await need('cashier')
+  const known = parseAbha(String(abha))
+  return known && patientByAbha(getDb(), known)
 }
 export async function recordSaleAction(input: z.input<typeof saleInput>) {
   return as('cashier', async (ctx) => (await recordSale(getDb(), ctx, input)).id)

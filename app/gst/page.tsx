@@ -58,7 +58,7 @@ export default async function GstRates({ searchParams }: { searchParams: Promise
       </section>
       <section className="card">
         <h2>Rates to choose from</h2>
-        <p className="muted">These appear when adding medicines and entering purchases. A new rate used in a change above is added by itself.</p>
+        <p className="muted">These appear when adding medicines and entering purchases. A new rate used in a change above is added by itself. Each rate is half CGST and half SGST within Kerala. A supplier in another state charges it all as IGST.</p>
         <div className="row">{shop.gstRates.map((r) => (
           <ActionForm key={r} action={removeRateAction} button={`Remove ${showRate(r)}`} plain keep><input type="hidden" name="bps" value={r} /></ActionForm>
         ))}</div>

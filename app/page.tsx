@@ -3,6 +3,7 @@ import { today, showDay, showExpiry } from '@/lib/dates'
 import { getDb } from '@/lib/db'
 import { showMoney } from '@/lib/money'
 import { pageShop, pageUser } from '@/lib/session'
+import { listStoreRoom } from '@/lib/shelf'
 import { dashboard } from '@/lib/stock'
 
 const SHOWN = 12
@@ -11,7 +12,8 @@ export default async function Today() {
   const user = await pageUser('pharmacist')
   await pageShop()
   const now = today()
-  const d = await dashboard(getDb(), now)
+  const [d, store] = await Promise.all([dashboard(getDb(), now), listStoreRoom(getDb(), now)])
+  const refill = store.filter((r) => r.low).length
   const expired = d.expiring.filter((e) => e.batch.expiryDate < now).length
   return (
     <>
@@ -21,6 +23,7 @@ export default async function Today() {
         <div className="card">Sales, less returns<b>{showMoney(d.total)}</b></div>
         {user.role === 'owner' && <div className="card">Profit before shop costs<b>{showMoney(d.profit)}</b></div>}
         <div className="card">Expired batches on the shelf<b className={expired ? 'bad' : undefined}>{expired}</b></div>
+        <div className="card"><Link href="/shelf">Shelves to refill</Link><b className={refill ? 'warn' : undefined}>{refill}</b></div>
       </div>
       <section className="card">
         <h2>Expired or expiring within 90 days</h2>

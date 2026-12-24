@@ -12,7 +12,7 @@ export default async function Bills({ searchParams }: { searchParams: Promise<{ 
   return (
     <>
       <h1>Bills</h1>
-      <form className="card row"><label>Bill number, customer or doctor<input name="q" defaultValue={q} /></label><button>Search</button></form>
+      <form className="card row"><label>Bill number, customer, doctor or ABHA<input name="q" defaultValue={q} /></label><button>Search</button></form>
       <section className="card">
         {rows.length === 0 ? <p className="muted">{q ? 'No bill matches.' : 'No bills yet.'}</p> : (
           <table>

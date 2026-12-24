@@ -1,5 +1,7 @@
 /** Slabs in force since 22 September 2025, in basis points. A shop starts with these and can change them on the GST rates page. */
 export const GST_RATES = [0, 500, 1800, 4000]
+/** How a rate is divided on a sale within Kerala: "CGST 2.5% + SGST 2.5%". */
+export const showSplit = (bps: number) => `CGST ${showRate(bps / 2)} + SGST ${showRate(bps / 2)}`
 /** "12.5" or "12.5%" -> 1250. Returns null for anything that is not a rate up to 100%. */
 export function parseRate(text: string) {
   const t = text.trim().replace(/\s*%$/, '')

@@ -1,8 +1,8 @@
 // Pure sale calculations. The till uses them to preview a bill and the server uses the
 // same code to charge it, so the two cannot disagree.
 import { UserError } from './errors'
-import { taxInside } from './gst'
-import { roundToRupee } from './money'
+import { parseRate, taxInside } from './gst'
+import { parseMoney, roundToRupee } from './money'
 
 export interface SellableBatch {
   id: number
@@ -34,6 +34,17 @@ export function allocate<B extends SellableBatch>(batches: B[], wanted: number, 
 }
 
 export const share = (total: number, part: number, whole: number) => Math.round((total * part) / whole)
+
+/** What some units come to at MRP, before any discount. */
+export const atMrp = (batch: { packMrp: number; unitsPerPack: number }, quantity: number) => share(batch.packMrp, quantity, batch.unitsPerPack)
+
+/** "20" is rupees and "5%" is a share of the bill. Returns null for anything else. */
+export function parseDiscount(text: string, subtotal: number) {
+  if (!text.trim()) return 0
+  if (!text.trim().endsWith('%')) return parseMoney(text)
+  const bps = parseRate(text)
+  return bps === null ? null : share(subtotal, bps, 10_000)
+}
 
 export function priceSale<B extends SellableBatch>(items: { batch: B; quantity: number; taxBps: number }[], discount: number) {
   const gross = items.map((i) => share(i.batch.packPrice, i.quantity, i.batch.unitsPerPack))

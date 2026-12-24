@@ -5,6 +5,7 @@ import { addDays, showDay, showExpiry } from './dates'
 import type { Db } from './db'
 import { showRate } from './gst'
 import { whereIs } from './place'
+import { MOVE_NAMES } from './shelf'
 import { plainMoney, showMoney } from './money'
 import { listBatches, listMedicines, type Shop } from './stock'
 
@@ -305,6 +306,16 @@ export const REPORTS = {
         from stock_movements v join batches b on b.id = v.batch_id join medicines m on m.id = b.medicine_id join users u on u.id = v.created_by
         where v.type = 'write_off' and v.moved_on between ${p.from} and ${p.to} order by v.id`)),
     ],
+  },
+  storeroom: {
+    title: 'Store room to shelf', role: 'pharmacist', dated: true, about: 'What went into and out of the store room, when and by whom.',
+    run: async (db, p) => {
+      const t = await table(db, 'Store room movements', [['Date', 'day'], ['Medicine', 'text'], ['Batch', 'text'], ['Expiry', 'expiry'], ['What happened', 'text'], ['Store room change', 'number'], ['Left in store room', 'number'], ['By', 'text']], sql`
+        select v.moved_on::text, m.name, b.batch_no, b.expiry_date::text, v.why, v.change, v."left", u.name as by
+        from store_moves v join batches b on b.id = v.batch_id join medicines m on m.id = b.medicine_id left join users u on u.id = v.created_by
+        where v.moved_on between ${p.from} and ${p.to} order by v.id`)
+      return [{ ...t, rows: t.rows.map((r) => r.with(4, MOVE_NAMES[r[4] as keyof typeof MOVE_NAMES])) }]
+    },
   },
   adjustments: {
     title: 'Write-offs and corrections', role: 'owner', dated: true, about: 'Stock changed by hand, with who did it and why.',

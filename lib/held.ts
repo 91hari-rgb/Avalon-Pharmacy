@@ -11,7 +11,7 @@ const heldContents = z.object({
   lines: z.array(z.object({ medicineId: z.number().int(), quantity: typed })).min(1, 'The bill is empty').max(200),
   discount: typed,
   paymentMethod: z.enum(['cash', 'upi', 'card', 'credit']),
-  people: z.object({ customerPhone: typed, customerName: typed, customerAddress: typed, customerGstin: typed, doctorName: typed, doctorAddress: typed }),
+  people: z.object({ customerPhone: typed, customerName: typed, customerAddress: typed, customerGstin: typed, customerAbha: typed.default(''), doctorName: typed, doctorAddress: typed }),
 })
 export type HeldContents = z.infer<typeof heldContents>
 export const heldInput = heldContents.extend({ id: z.uuid() })

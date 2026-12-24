@@ -4,13 +4,14 @@ import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState, useTransition } from 'react'
 import { showExpiry } from '@/lib/dates'
 import { UserError } from '@/lib/errors'
+import { parseAbha } from '@/lib/abha'
 import { showRate } from '@/lib/gst'
-import { parseMoney, showMoney } from '@/lib/money'
+import { showMoney } from '@/lib/money'
 import { pickFrom } from '@/lib/place'
-import { allocate, priceSale } from '@/lib/sale-math'
+import { allocate, atMrp, parseDiscount, priceSale } from '@/lib/sale-math'
 import type { SellableMedicine } from '@/lib/stock'
 import { MedicineCard } from './medicine-card'
-import { customerAction, discardHeldAction, holdAction, openHeldAction, recordSaleAction, refreshAction, searchAction } from '../actions'
+import { customerAction, discardHeldAction, holdAction, openHeldAction, patientAction, recordSaleAction, refreshAction, searchAction } from '../actions'
 
 interface Line { medicine: SellableMedicine; quantity: string }
 /** The batch that would be sold first. */
@@ -19,8 +20,6 @@ const inDate = (m: SellableMedicine) => m.batches.reduce((a, b) => a + b.quantit
 
 function preview(lines: Line[], discountText: string, today: string) {
   try {
-    const discount = parseMoney(discountText || '0')
-    if (discount === null) throw new UserError('Enter the discount as an amount in rupees.')
     const items = lines.flatMap(({ medicine, quantity }) => {
       try {
         return allocate(medicine.batches, Number(quantity), today).map((a) => ({ ...a, taxBps: medicine.taxBps }))
@@ -28,7 +27,16 @@ function preview(lines: Line[], discountText: string, today: string) {
         throw e instanceof UserError ? new UserError(`${medicine.name}: ${e.message}`) : e
       }
     })
-    return { bill: priceSale(items, discount), problem: '' }
+    const discount = parseDiscount(discountText, priceSale(items, 0).subtotal)
+    if (discount === null) throw new UserError('Enter the discount in rupees, such as 20, or as a percentage, such as 5%.')
+    const bill = priceSale(items, discount)
+    const mrpTotal = bill.lines.reduce((a, l) => a + atMrp(l.batch, l.quantity), 0)
+    const rates = [...new Set(bill.lines.map((l) => l.taxBps))].filter((r) => r > 0).sort((a, b) => a - b).map((rate) => {
+      const at = bill.lines.filter((l) => l.taxBps === rate)
+      const tax = at.reduce((a, l) => a + l.tax, 0)
+      return { rate, tax, taxable: at.reduce((a, l) => a + l.net, 0) - tax }
+    })
+    return { bill: { ...bill, mrpTotal, saved: mrpTotal - (bill.subtotal - bill.discount), rates }, problem: '' }
   } catch (e) {
     if (e instanceof UserError) return { bill: null, problem: e.message }
     throw e
@@ -41,7 +49,7 @@ function inPacks(quantity: number, perPack: number) {
   return `${packs} pack${packs > 1 ? 's' : ''}${loose ? ` + ${loose}` : ''}`
 }
 
-const NO_PEOPLE = { customerPhone: '', customerName: '', customerAddress: '', customerGstin: '', doctorName: '', doctorAddress: '' }
+const NO_PEOPLE = { customerPhone: '', customerName: '', customerAddress: '', customerGstin: '', customerAbha: '', doctorName: '', doctorAddress: '' }
 
 export interface HeldSummary { id: string; label: string; detail: string }
 
@@ -63,6 +71,8 @@ export function Till({ today, held }: { today: string; held: HeldSummary[] }) {
   const [opened, setOpened] = useState('')
   // Same id for every retry of this bill, so it can only be charged once.
   const requestId = useRef('')
+  /** An ABHA filled in from the phone number. It belongs to that person only, so it goes if the name is changed. */
+  const filledAbha = useRef('')
 
   useEffect(() => {
     if (!query.trim()) return setResults(null)
@@ -130,11 +140,12 @@ export function Till({ today, held }: { today: string; held: HeldSummary[] }) {
   const { bill, problem } = preview(lines, discount, today)
   const strictest = lines.some((l) => ['H1', 'X'].includes(l.medicine.schedule)) ? 2 : lines.some((l) => l.medicine.schedule === 'H') ? 1 : 0
   const missing = [
-    (strictest > 0 || paymentMethod === 'credit') && !people.customerName.trim() && (strictest ? 'patient’s name' : 'customer’s name'),
+    (strictest > 0 || paymentMethod === 'credit' || people.customerAbha.trim()) && !people.customerName.trim() && (strictest || people.customerAbha.trim() ? 'patient’s name' : 'customer’s name'),
     paymentMethod === 'credit' && !people.customerPhone.trim() && 'phone number',
     strictest > 1 && !people.customerAddress.trim() && 'patient’s address',
     strictest > 0 && !people.doctorName.trim() && 'doctor’s name',
     strictest > 1 && !people.doctorAddress.trim() && 'doctor’s address',
+    people.customerAbha.trim() && !parseAbha(people.customerAbha) && 'a correct ABHA (14 digits, or name@abdm)',
   ].filter(Boolean)
   const ready = !asking && !!bill && lines.length > 0 && !missing.length && !pending
 
@@ -197,7 +208,7 @@ export function Till({ today, held }: { today: string; held: HeldSummary[] }) {
       return medicine ? [{ medicine, quantity: l.quantity }] : []
     }))
     setDiscount(c.discount)
-    setPeople(c.people)
+    setPeople({ ...NO_PEOPLE, ...c.people })
     setPaymentMethod(c.paymentMethod)
   })
 
@@ -211,7 +222,10 @@ export function Till({ today, held }: { today: string; held: HeldSummary[] }) {
   }, [charge, attempt, hold])
 
   const person = (name: keyof typeof NO_PEOPLE, label: string, extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
-    <label>{label}<input value={people[name]} onChange={(e) => setPeople({ ...people, [name]: e.target.value })} {...extra} /></label>
+    <label>{label}<input value={people[name]} onChange={(e) => {
+      const wrongAbha = name === 'customerName' && people.customerAbha !== '' && people.customerAbha === filledAbha.current
+      setPeople({ ...people, ...(wrongAbha && { customerAbha: '' }), [name]: e.target.value })
+    }} {...extra} /></label>
   )
 
   const waiting = held.filter((h) => h.id !== opened)
@@ -294,10 +308,21 @@ export function Till({ today, held }: { today: string; held: HeldSummary[] }) {
                 onBlur: async () => {
                   if (!/^\d{10}$/.test(people.customerPhone)) return
                   const c = await customerAction(people.customerPhone).catch(() => null)
-                  if (c) setPeople((p) => ({ ...p, customerName: p.customerName || c.name, customerAddress: p.customerAddress || (c.address ?? ''), customerGstin: p.customerGstin || (c.gstin ?? '') }))
+                  if (c) filledAbha.current = c.abha ?? ''
+                  if (c) setPeople((p) => ({ ...p, customerAbha: p.customerAbha || (!p.customerName || p.customerName.toLowerCase() === c.name.toLowerCase() ? c.abha ?? '' : ''), customerName: p.customerName || c.name, customerAddress: p.customerAddress || (c.address ?? ''), customerGstin: p.customerGstin || (c.gstin ?? '') }))
                 },
               })}
               {person('customerName', strictest ? 'Patient name (required)' : 'Customer name')}
+              {person('customerAbha', 'Patient ABHA (optional)', {
+                maxLength: 60, placeholder: '14 digits or name@abdm',
+                onBlur: async () => {
+                  const abha = parseAbha(people.customerAbha)
+                  if (!abha) return
+                  setPeople((p) => ({ ...p, customerAbha: abha }))
+                  const c = await patientAction(abha).catch(() => null)
+                  if (c) setPeople((p) => ({ ...p, customerPhone: p.customerPhone || (c.phone ?? ''), customerName: p.customerName || (c.name ?? ''), customerAddress: p.customerAddress || (c.address ?? '') }))
+                },
+              })}
               {person('customerAddress', strictest > 1 ? 'Patient address (required)' : 'Address')}
               {person('doctorName', strictest ? 'Doctor name (required)' : 'Doctor name')}
               {strictest > 1 && person('doctorAddress', 'Doctor address (required)')}
@@ -306,7 +331,7 @@ export function Till({ today, held }: { today: string; held: HeldSummary[] }) {
           </section>
           <section className="card checkout">
             <div className="row">
-              <label>Discount (₹)<input className="short" inputMode="decimal" value={discount} onChange={(e) => setDiscount(e.target.value)} /></label>
+              <label>Discount (₹ or %)<input className="short" placeholder="20 or 5%" value={discount} onChange={(e) => setDiscount(e.target.value)} /></label>
               <label>Paid by
                 <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as typeof paymentMethod)}>
                   <option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option><option value="credit">Credit (pay later)</option>
@@ -314,7 +339,12 @@ export function Till({ today, held }: { today: string; held: HeldSummary[] }) {
               </label>
             </div>
             <div>
-              {bill && <><div className="total">{showMoney(bill.total)}</div><div className="muted">GST included {showMoney(bill.tax)}, round off {showMoney(bill.roundOff)}</div></>}
+              {bill && <><div className="total">{showMoney(bill.total)}</div>
+                <div className="muted">
+                  {bill.saved > 0 && <div>MRP total {showMoney(bill.mrpTotal)}, <strong>discount {showMoney(bill.saved)}</strong></div>}
+                  {bill.rates.map((r) => <div key={r.rate}>GST {showRate(r.rate)} included: taxable {showMoney(r.taxable)}, CGST {showMoney(r.tax / 2)}, SGST {showMoney(r.tax / 2)}</div>)}
+                  <div>Round off {showMoney(bill.roundOff)}</div>
+                </div></>}
               {problem && <p className="bad" role="alert">{problem}</p>}
               {bill && missing.length > 0 && <p className="warn">Still needed: {missing.join(', ')}.</p>}
             </div>

@@ -73,6 +73,8 @@ export const medicines = pgTable('medicines', {
   /** Default for new batches. Each batch keeps its own copy. */
   unitsPerPack: integer('units_per_pack').notNull(),
   reorderLevel: integer('reorder_level').notNull(),
+  /** Refill from the store room when the shelf falls to this many units. */
+  shelfLevel: integer('shelf_level').notNull().default(0),
   createdAt: createdAt(),
 }, (t) => [
   unique('medicines_name').on(t.name),
@@ -97,6 +99,8 @@ export const customers = pgTable('customers', {
   phone: text('phone').notNull().unique(),
   address: text('address'),
   gstin: text('gstin'),
+  /** ABHA number or address of the person named. A family can share the phone. */
+  abha: text('abha'),
   /** Owed by the customer before this software was used. */
   openingBalance: money('opening_balance').notNull().default(0),
   createdAt: createdAt(),
@@ -196,6 +200,7 @@ export const sales = pgTable('sales', {
   customerName: text('customer_name'),
   customerAddress: text('customer_address'),
   customerGstin: text('customer_gstin'),
+  customerAbha: text('customer_abha'),
   doctorName: text('doctor_name'),
   doctorAddress: text('doctor_address'),
   paymentMethod: paymentMethod('payment_method').notNull(),
@@ -210,6 +215,7 @@ export const sales = pgTable('sales', {
 }, (t) => [
   index('sales_sold_on').on(t.soldOn),
   index('sales_customer').on(t.customerId),
+  index('sales_abha').on(t.customerAbha),
   check('sales_total_consistent', sql`${t.total} = ${t.subtotal} - ${t.discount} + ${t.roundOff} and ${t.total} >= 0`),
   check('sales_credit_has_customer', sql`${t.paymentMethod} <> 'credit' or ${t.customerId} is not null`),
 ])
@@ -332,6 +338,20 @@ export const payments = pgTable('payments', {
 ])
 
 /** Append-only history. For any batch, these add up to batches.quantity. */
+/** Every change to `batches.storeRoom`, so the changes for a batch always add up to it. */
+export const storeMoves = pgTable('store_moves', {
+  id: id(),
+  batchId: integer('batch_id').notNull().references(() => batches.id),
+  /** Units into the store room. Negative when they leave it. */
+  change: integer('change').notNull(),
+  left: integer('left').notNull(),
+  why: text('why', { enum: ['opening', 'received', 'refill', 'put_back', 'sold', 'removed'] }).notNull(),
+  movedOn: date('moved_on').notNull(),
+  /** Empty only for stock already there when tracking began. */
+  createdBy: integer('created_by').references(() => users.id),
+  createdAt: createdAt(),
+}, (t) => [index('store_moves_batch').on(t.batchId), check('store_moves_valid', sql`${t.change} <> 0 and ${t.left} >= 0`)])
+
 export const stockMovements = pgTable('stock_movements', {
   id: id(),
   batchId: integer('batch_id').notNull().references(() => batches.id),

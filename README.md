@@ -8,15 +8,15 @@ Billing, purchases, stock, GST and accounts for a retail pharmacy in Kerala.
 
 | Area | Included |
 | --- | --- |
-| Billing | Scan or type a medicine to see its details, stock and price before adding it. Loose tablets, soonest expiry sold first, discount, cash/UPI/card/credit, printable GST bill. Hold a bill (F9) to serve someone else |
+| Billing | Scan or type a medicine to see its details, stock and price before adding it. Loose tablets, soonest expiry sold first, discount in rupees or percent, patient's ABHA, cash/UPI/card/credit, printable GST bill. Hold a bill (F9) to serve someone else |
 | Returns | Customer returns with credit notes, supplier returns with debit notes, and write-offs, each with a reason. Start from the Returns page. Debit notes print on the same paper as bills |
 | Orders | Suggested from recent sales, stock and reorder level; printable; become the purchase entry when goods arrive |
 | Purchases | Free packs, trade discount, CGST/SGST or IGST, check against the printed total |
-| Stock | By batch, expiry and place (rack or row, and how much is in the store room), reorder list, write-offs, count corrections, history of every change |
+| Stock | By batch, expiry and place (rack or row, and how much is in the store room), reorder list, write-offs, count corrections, history of every change. The Refill shelf page moves stock from the store room and records who moved it |
 | Accounts | What customers owe, what you owe suppliers, payments |
 | Reports | Day book, sales, purchases, profit, GST summary, GSTR-1 details, H1/X register, stock value, slow-moving stock, expiry. All download for Excel |
 | GST rates | Add a rate, or move many medicines to a new one, now or from a set date. Selling prices can follow. Can be undone |
-| Logins | Owner (everything), pharmacist (no profit, GST returns or settings), cashier (bills only) |
+| Logins | Owner (everything), pharmacist (no profit, GST returns or settings), cashier (bills and shelf refills) |
 
 ## Install
 
@@ -95,7 +95,9 @@ Settings has a stock import. It takes a CSV with one row per batch, and tells yo
 - Bills are rounded to the nearest rupee.
 - An expiry of 06/27 means the medicine can be sold until 30 June 2027.
 - Bill numbers restart each April, for example `AP/26-27/000001`. Saved bills cannot be edited; use a return.
-- Sales take stock from the shelf first, then the store room. To move stock, tick the batch on the Stock page.
+- Sales take stock from the shelf first, then the store room. Every change to the store room is recorded, including units sold straight from it.
+- The discount on a bill is everything off the MRP: a lower selling price, and any discount given on the bill.
+- An ABHA is optional. Only its shape is checked. It stays in this software and is not sent anywhere, so ask the patient before saving it.
 - Medicine a customer returns as expired, damaged, recalled, or after side effects or a quality complaint is always written off, never put back on sale.
 - Changing a GST rate never alters saved bills, purchases or returns. A planned change starts by itself on its date.
 - A held bill does not reserve stock, and stays held until it is charged or discarded.
@@ -109,6 +111,7 @@ Settings has a stock import. It takes a CSV with one row per batch, and tells yo
 - Use from more than one computer. The app only answers on the computer it runs on. Opening it to a network needs HTTPS first.
 - Filing GST returns, e-invoices or e-way bills. The reports give figures to enter or check.
 - Sales to other states, returns against purchases from before this software when their GST matters, and opening balances for customers.
+- The government's ABDM network. Checking an ABHA or sharing records with a patient's health account needs registration with the National Health Authority.
 - Sending orders to suppliers electronically, loading their bills from a file, full accounts (expenses, balance sheet), SMS or WhatsApp bills, and thermal-printer layouts.
 
 ## For developers

@@ -111,7 +111,7 @@ export function PurchaseForm({ medicines, suppliers, shopGstin, today, racks, ra
         </fieldset>
       ))}
       <p><button type="button" className="plain" onClick={() => setLines([...lines, blank()])}>Add another line</button></p>
-      <p>Taxable {showMoney(taxable)} + {interState ? 'IGST' : 'CGST and SGST'} {showMoney(tax)} = <strong>{showMoney(taxable + tax)}</strong>. This must match the printed total to within ₹5.</p>
+      <p>Taxable {showMoney(taxable)} + {interState ? `IGST ${showMoney(tax)}` : `CGST ${showMoney(Math.floor(tax / 2))} + SGST ${showMoney(tax - Math.floor(tax / 2))}`} = <strong>{showMoney(taxable + tax)}</strong>. This must match the printed total to within ₹5.</p>
       <button disabled={pending}>{pending ? 'Saving…' : 'Save and add stock'}</button>
       <Message value={message} />
     </form>

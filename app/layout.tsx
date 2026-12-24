@@ -12,7 +12,7 @@ export default async function Layout({ children }: { children: React.ReactNode }
   const user = await currentUser()
   const links: [string, string][] = !user ? [] : [
     ...(allowed(user, 'pharmacist') ? [['/', 'Today']] : []),
-    ['/pos', 'New bill'], ['/sales', 'Bills'],
+    ['/pos', 'New bill'], ['/sales', 'Bills'], ['/shelf', 'Refill shelf'],
     ...(allowed(user, 'pharmacist') ? [['/orders', 'Orders'], ['/purchases', 'Purchases'], ['/stock', 'Stock'], ['/returns', 'Returns'], ['/medicines', 'Medicines'], ['/gst', 'GST rates'], ['/accounts', 'Accounts'], ['/reports', 'Reports']] : []),
     ...(allowed(user, 'owner') ? [['/settings', 'Settings']] : []),
   ] as [string, string][]

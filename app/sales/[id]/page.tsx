@@ -5,8 +5,9 @@ import { allowed } from '@/lib/auth'
 import { billPages, isDotPaper } from '@/lib/bill-text'
 import { showDay, showExpiry } from '@/lib/dates'
 import { getDb } from '@/lib/db'
-import { showRate } from '@/lib/gst'
+import { showRate, showSplit } from '@/lib/gst'
 import { showMoney } from '@/lib/money'
+import { atMrp } from '@/lib/sale-math'
 import { pageShop, pageUser } from '@/lib/session'
 import { getSale } from '@/lib/stock'
 import { PrintButton } from '@/components/print-button'
@@ -20,6 +21,9 @@ export default async function Bill({ params }: { params: Promise<{ id: string }>
   if (!found) notFound()
   const { sale, items, by, returns } = found
 
+  // The discount shown is everything off the MRP: a lower selling price, and any discount on the bill.
+  const mrpTotal = items.reduce((a, i) => a + atMrp(i.batch, i.item.quantity), 0)
+  const saved = mrpTotal - (sale.subtotal - sale.discount)
   const taxed = items.some((i) => i.item.taxBps > 0)
   const exempt = items.some((i) => i.item.taxBps === 0)
   const title = shop.gstScheme === 'unregistered' ? 'Cash memo' : !taxed ? 'Bill of supply' : exempt ? 'Invoice-cum-bill of supply' : 'Tax invoice'
@@ -32,7 +36,7 @@ export default async function Bill({ params }: { params: Promise<{ id: string }>
   const paidBy = sale.paymentMethod === 'credit' ? 'Credit bill' : `Paid by ${sale.paymentMethod === 'upi' ? 'UPI' : sale.paymentMethod}`
   const declaration = shop.gstScheme === 'composition' ? 'Composition taxable person, not eligible to collect tax on supplies.' : undefined
   const people = [
-    sale.customerName && `Name: ${[sale.customerName, sale.customerAddress, sale.customerGstin && `GSTIN ${sale.customerGstin}`].filter(Boolean).join(', ')}`,
+    (sale.customerName || sale.customerAbha) && `Name: ${[sale.customerName, sale.customerAbha && `ABHA ${sale.customerAbha}`, sale.customerAddress, sale.customerGstin && `GSTIN ${sale.customerGstin}`].filter(Boolean).join(', ')}`,
     sale.doctorName && `Prescribed by: ${[sale.doctorName, sale.doctorAddress].filter(Boolean).join(', ')}`,
   ].filter((p) => !!p) as string[]
   return (
@@ -42,13 +46,13 @@ export default async function Bill({ params }: { params: Promise<{ id: string }>
         title, invoiceNo: sale.invoiceNo, date: showDay(sale.soldOn), paidBy, note: declaration, people,
         items: items.map(({ item, batch, medicine }) => ({
           name: item.schedule === 'none' ? medicine.name : `${medicine.name} (${item.schedule})`, manufacturer: medicine.manufacturer ?? '', hsn: item.hsn,
-          batch: batch.batchNo, expiry: showExpiry(batch.expiryDate), mrp: batch.packMrp, units: item.quantity, gst: taxed ? showRate(item.taxBps) : '', amount: item.gross,
+          batch: batch.batchNo, expiry: showExpiry(batch.expiryDate), mrp: batch.packMrp, units: item.quantity, gst: taxed ? showRate(item.taxBps) : '', discount: atMrp(batch, item.quantity) - item.net, amount: item.net,
         })),
         totals: [
-          ['Total', sale.subtotal], ...(sale.discount ? [['Discount', -sale.discount] as [string, number]] : []),
+          [saved ? 'MRP total' : 'Total', mrpTotal], ...(saved ? [['Discount', -saved] as [string, number]] : []),
           ...(sale.roundOff ? [['Round off', sale.roundOff] as [string, number]] : []), ['TO PAY Rs.', sale.total],
         ],
-        gst: rates.map((r) => ({ rate: showRate(r.rate), taxable: r.taxable, tax: r.tax })), billedBy: by,
+        gst: rates.map((r) => ({ rate: showRate(r.rate), half: showRate(r.rate / 2), taxable: r.taxable, tax: r.tax })), billedBy: by,
       }, columns)} />}
       <div className="row no-print" style={{ marginBottom: 14 }}>
         <PrintButton /><Link className="button plain" href="/pos">New bill</Link>
@@ -70,17 +74,17 @@ export default async function Bill({ params }: { params: Promise<{ id: string }>
         {declaration && <p>{declaration}</p>}
         {people.map((p) => <p key={p}>{p}</p>)}
         <table>
-          <thead><tr><th>Medicine</th><th>Mfr.</th><th>HSN</th><th>Batch</th><th>Expiry</th><th className="num">MRP/pack</th><th className="num">Units</th>{taxed && <th className="num">GST</th>}<th className="num">Amount</th></tr></thead>
+          <thead><tr><th>Medicine</th><th>Mfr.</th><th>HSN</th><th>Batch</th><th>Expiry</th><th className="num">MRP/pack</th><th className="num">Units</th>{taxed && <th className="num">GST</th>}{saved > 0 && <th className="num">Discount</th>}<th className="num">Amount</th></tr></thead>
           <tbody>{items.map(({ item, batch, medicine }) => (
             <tr key={item.id}>
               <td>{medicine.name}{item.schedule !== 'none' && ` (${item.schedule})`}</td><td>{medicine.manufacturer}</td><td>{item.hsn}</td><td>{batch.batchNo}</td><td>{showExpiry(batch.expiryDate)}</td>
-              <td className="num">{showMoney(batch.packMrp)}</td><td className="num">{item.quantity}</td>{taxed && <td className="num">{showRate(item.taxBps)}</td>}<td className="num">{showMoney(item.gross)}</td>
+              <td className="num">{showMoney(batch.packMrp)}</td><td className="num">{item.quantity}</td>{taxed && <td className="num">{showRate(item.taxBps)}</td>}{saved > 0 && <td className="num">{showMoney(atMrp(batch, item.quantity) - item.net)}</td>}<td className="num">{showMoney(item.net)}</td>
             </tr>
           ))}</tbody>
         </table>
         <dl>
-          <dt>Total</dt><dd>{showMoney(sale.subtotal)}</dd>
-          {sale.discount > 0 && <><dt>Discount</dt><dd>−{showMoney(sale.discount)}</dd></>}
+          <dt>{saved ? 'MRP total' : 'Total'}</dt><dd>{showMoney(mrpTotal)}</dd>
+          {saved > 0 && <><dt>Discount</dt><dd>−{showMoney(saved)}</dd></>}
           {sale.roundOff !== 0 && <><dt>Round off</dt><dd>{showMoney(sale.roundOff)}</dd></>}
           <dt><strong>To pay</strong></dt><dd className="total">{showMoney(sale.total)}</dd>
         </dl>
@@ -90,7 +94,7 @@ export default async function Bill({ params }: { params: Promise<{ id: string }>
             <table>
               <thead><tr><th>GST rate</th><th className="num">Taxable value</th><th className="num">CGST</th><th className="num">SGST</th></tr></thead>
               <tbody>{rates.map((r) => (
-                <tr key={r.rate}><td>{showRate(r.rate)} (CGST {showRate(r.rate / 2)} + SGST {showRate(r.rate / 2)})</td><td className="num">{showMoney(r.taxable)}</td><td className="num">{showMoney(r.tax / 2)}</td><td className="num">{showMoney(r.tax / 2)}</td></tr>
+                <tr key={r.rate}><td>{showRate(r.rate)} ({showSplit(r.rate)})</td><td className="num">{showMoney(r.taxable)}</td><td className="num">{showMoney(r.tax / 2)}</td><td className="num">{showMoney(r.tax / 2)}</td></tr>
               ))}</tbody>
             </table>
           </>

@@ -3,16 +3,17 @@ import { randomUUID } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { addSupplier, customerDues, recordPayment, saveShop, supplierDues } from '@/lib/accounts'
+import { addSupplier, customerByPhone, customerDues, patientByAbha, recordPayment, saveShop, supplierDues } from '@/lib/accounts'
 import { addUser, setActive, setPassword, signIn, userForToken } from '@/lib/auth'
 import { connect } from '@/lib/db'
 import { addRate, applyDueRates, cancelRateChange, changeRate, removeRate, undoRateChange } from '@/lib/gst-changes'
+import { listStoreMoves, listStoreRoom, refillShelf } from '@/lib/shelf'
 import { discardBill, holdBill, listHeldBills, openHeldBill } from '@/lib/held'
 import { cancelOrder, createOrder, getOrder, suggestOrder } from '@/lib/orders'
-import { batches, medicines as medicineTable, purchases, sales } from '@/lib/db/schema'
+import { batches, medicines as medicineTable, purchases, sales, storeMoves } from '@/lib/db/schema'
 import { getReport, REPORTS, type ReportName } from '@/lib/reports'
 import {
-  adjustStock, dashboard, getSale, getShop, getDebitNote, importOpeningStock, listBatches, listRacks, placeBatch, receivePurchase, recordSale, returnSale, returnToSupplier, saveMedicine, searchSellable,
+  adjustStock, dashboard, findSales, getSale, getShop, getDebitNote, importOpeningStock, listBatches, listRacks, placeBatch, receivePurchase, recordSale, returnSale, returnToSupplier, saveMedicine, searchSellable,
 } from '@/lib/stock'
 
 const url = process.env.TEST_DATABASE_URL
@@ -29,7 +30,7 @@ const setShop = (o = {}) => saveShop(db, { name: 'Shop', address: 'Kozhikode', g
 
 beforeAll(() => migrate(db, { migrationsFolder: 'drizzle' }))
 beforeEach(async () => {
-  await db.execute(sql`truncate gst_changes, held_bills, purchase_orders, purchase_order_items, users, shop, medicines, suppliers, customers, purchases, batches, sales, sale_items, sale_returns, sale_return_items,
+  await db.execute(sql`truncate store_moves, gst_changes, held_bills, purchase_orders, purchase_order_items, users, shop, medicines, suppliers, customers, purchases, batches, sales, sale_items, sale_returns, sale_return_items,
     purchase_returns, purchase_return_items, payments, stock_movements, counters restart identity cascade`)
   await db.execute(sql`insert into users (username, name, password_hash, role) values ('t', 'Tester', '00:00', 'owner')`)
   await setShop()
@@ -382,11 +383,11 @@ describe('where stock is kept', () => {
     expect(await places()).toEqual([[null, 15, 15]])
     await returnSale(db, ctx, { saleId: sale.id, refundMethod: 'cash', resellable: true, reason: 'Not needed any more', items: [{ saleItemId: 1, quantity: 10 }] })
     expect(await places()).toEqual([[null, 25, 15]])
-    await placeBatch(db, { batchId: 1, rack: 'B2', storeRoom: 5 })
+    await placeBatch(db, ctx, { batchId: 1, rack: 'B2', storeRoom: 5 })
     expect(await places()).toEqual([['B2', 25, 5]])
-    await placeBatch(db, { batchId: 1, rack: 'a1', storeRoom: 0 })
+    await placeBatch(db, ctx, { batchId: 1, rack: 'a1', storeRoom: 0 })
     expect(await places()).toEqual([[null, 25, 0]])
-    await expect(placeBatch(db, { batchId: 1, rack: 'A1', storeRoom: 26 })).rejects.toThrow('not that many')
+    await expect(placeBatch(db, ctx, { batchId: 1, rack: 'A1', storeRoom: 26 })).rejects.toThrow('not that many')
   })
 })
 
@@ -479,5 +480,63 @@ describe('changing GST rates', () => {
     await removeRate(db, 4000)
     await setShop() // Saving the shop details must not reset the list
     expect((await getShop(db))!.gstRates).toEqual([0, 500, 1250, 1800])
+  })
+})
+
+describe('ABHA', () => {
+  it('is kept on the bill, finds the patient again, and never passes to someone else on the same phone', async () => {
+    const m = await medicine()
+    await receive([{ medicineId: m.id }])
+    const buy = (o: object) => sell([{ medicineId: m.id, quantity: 1 }], 200, { customerPhone: '9000000001', ...o })
+    const abha = '12-3456-7890-1234'
+    expect(await buy({ customerName: 'Asha', customerAddress: 'Here', customerAbha: ' 12345678901234 ' })).toMatchObject({ customerAbha: abha })
+    expect(await patientByAbha(db, abha)).toEqual({ name: 'Asha', address: 'Here', phone: '9000000001' })
+    expect((await findSales(db, '1234 5678901234')).length).toBe(1)
+    await buy({ customerName: 'asha' })
+    expect((await customerByPhone(db, '9000000001'))!.abha).toBe(abha)
+    expect((await buy({ customerName: 'Balu' })).customerAbha).toBeNull()
+    expect((await customerByPhone(db, '9000000001'))!.abha).toBeNull()
+    await expect(buy({ customerName: 'Asha', customerAbha: '123' })).rejects.toThrow('14 digits')
+    await expect(buy({ customerAbha: abha })).rejects.toThrow('patient’s name')
+  })
+})
+
+describe('store room to shelf', () => {
+  const adds = async () => {
+    const [stock, moves] = [await db.select().from(batches).orderBy(batches.id), await db.select().from(storeMoves).orderBy(storeMoves.id)]
+    for (const b of stock) expect(moves.filter((v) => v.batchId === b.id).reduce((a, v) => a + v.change, 0)).toBe(b.storeRoom)
+    return moves.map((v) => [v.why, v.change, v.left])
+  }
+  it('records every way stock leaves the store room', async () => {
+    const m = await medicine()
+    await receive([{ medicineId: m.id, packs: 5, storePacks: 4 }])
+    await refillShelf(db, ctx, { batchId: 1, quantity: 10 })
+    await sell([{ medicineId: m.id, quantity: 20 }], 4200) // The shelf has exactly 20
+    await sell([{ medicineId: m.id, quantity: 5 }], 1100)
+    await placeBatch(db, ctx, { batchId: 1, rack: '', storeRoom: 20 })
+    await placeBatch(db, ctx, { batchId: 1, rack: 'A1', storeRoom: 20 })
+    await placeBatch(db, ctx, { batchId: 1, rack: 'A1', storeRoom: 22 })
+    await adjustStock(db, ctx, { batchId: 1, change: -5, kind: 'write_off', reason: 'Expired' })
+    expect(await adds()).toEqual([['received', 40, 40], ['refill', -10, 30], ['sold', -5, 25], ['refill', -5, 20], ['put_back', 2, 22], ['removed', -2, 20]])
+    expect((await report('storeroom'))[0].rows).toHaveLength(6)
+    expect((await listStoreMoves(db, 'nothing like it'))).toEqual([])
+  })
+  it('never moves more than is there, even when two people move it together', async () => {
+    const m = await medicine()
+    await receive([{ medicineId: m.id, packs: 2, storePacks: 2 }])
+    const done = await Promise.allSettled([1, 2, 3].map(() => refillShelf(db, ctx, { batchId: 1, quantity: 8 })))
+    expect(done.filter((d) => d.status === 'fulfilled')).toHaveLength(2)
+    await adds()
+    await expect(refillShelf(db, ctx, { batchId: 1, quantity: 0 })).rejects.toThrow()
+  })
+  it('lists shelves at their minimum, soonest expiry first, and skips expired stock', async () => {
+    const a = await medicine({ name: 'A', shelfLevel: 15 })
+    const b = await medicine({ name: 'B' })
+    await receive([
+      { medicineId: a.id, batchNo: 'LATE', packs: 5, storePacks: 4 }, { medicineId: a.id, batchNo: 'SOON', expiryDate: '2029-08-31', packs: 3, storePacks: 3 },
+      { medicineId: b.id, batchNo: 'B1', packs: 2, storePacks: 1 },
+    ])
+    expect((await listStoreRoom(db, NOW)).map((r) => [r.batch.batchNo, r.shelf, r.low, r.suggested])).toEqual([['SOON', 10, true, 10], ['LATE', 10, false, 10], ['B1', 10, false, 10]])
+    expect((await listStoreRoom(db, '2029-09-01', 'a')).map((r) => r.batch.batchNo)).toEqual(['LATE'])
   })
 })

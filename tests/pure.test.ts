@@ -7,7 +7,8 @@ import { parseMoney } from '@/lib/money'
 import { displayRows, toCsv } from '@/lib/reports'
 import { pickFrom, whereIs } from '@/lib/place'
 import { readScanQuantity } from '@/lib/scan'
-import { allocate, priceSale, type SellableBatch } from '@/lib/sale-math'
+import { parseAbha } from '@/lib/abha'
+import { allocate, parseDiscount, priceSale, type SellableBatch } from '@/lib/sale-math'
 
 const batch = (o: Partial<SellableBatch>): SellableBatch =>
   ({ id: 1, expiryDate: '2030-01-01', quantity: 10, unitsPerPack: 10, packPrice: 2000, cost: 1000, receivedQuantity: 10, ...o })
@@ -97,15 +98,18 @@ it.each(['rate', 'day', 'expiry', 'text'] as const)('labels the total row when t
 })
 
 describe('dot matrix bill', () => {
-  const item = { name: 'Paracetamol 650 mg extended release tablet with a long name', manufacturer: 'Long Maker Pharmaceuticals', hsn: '30049099', batch: 'BATCH-1234567890', expiry: '06/2028', mrp: 123456789, units: 100000, gst: '18%', amount: 123456789 }
+  const item = { name: 'Paracetamol 650 mg extended release tablet with a long name', manufacturer: 'Long Maker Pharmaceuticals', hsn: '30049099', batch: 'BATCH-1234567890', expiry: '06/2028', mrp: 123456789, units: 100000, gst: '18%', discount: 0, amount: 123456789 }
   const bill = (n: number, o = {}): BillText => ({
     shop: { name: 'Shop', address: 'Long address '.repeat(20), ids: 'GSTIN 32AAPFU0939F1Z4  D.L. No. 1, 2' }, title: 'Tax invoice', invoiceNo: 'ABC/26-27/000001', date: '23/12/2026', paidBy: 'Paid by cash',
     people: ['Name: Patient', 'Prescribed by: Doctor'], items: Array.from({ length: n }, (_, i) => ({ ...item, name: `Item${i} ${item.name}` })),
-    totals: [['Total', 100], ['Discount', -5], ['Round off', 5], ['TO PAY Rs.', 100]], gst: [5, 18].map((r) => ({ rate: `${r}%`, taxable: 100, tax: 10 })), billedBy: 'A', ...o,
+    totals: [['Total', 100], ['Discount', -5], ['Round off', 5], ['TO PAY Rs.', 100]], gst: [5, 18].map((r) => ({ rate: `${r}%`, half: `${r / 2}%`, taxable: 12345678, tax: 1234568 })), billedBy: 'A', ...o,
   })
-  it.each([110, 96])('always fits the paper at %i columns, and prints every item once', (columns) => {
+  it.each([[110, 0], [96, 0], [110, 9999999], [96, 9999999]])('always fits the paper at %i columns with discount %i, and prints every item once', (columns, discount) => {
     for (let n = 1; n <= 40; n++) {
-      const pages = billPages(bill(n), columns)
+      const b = bill(n)
+      const pages = billPages({ ...b, items: b.items.map((i) => ({ ...i, discount })) }, columns)
+      expect(pages.flat().join().includes('99999.99')).toBe(discount > 0)
+      expect(pages.flat().join('\n')).toContain('CGST 9% 6172.84, SGST 9% 6172.84')
       const all = pages.flat().join('\n')
       expect(Math.max(...pages.flat().map((l) => l.length))).toBeLessThanOrEqual(columns)
       expect(Math.max(...pages.map((p) => p.length))).toBeLessThanOrEqual(PAGE_LINES)
@@ -167,3 +171,6 @@ it.each([110, 96])('fits debit notes on the paper at %i columns, and prints ever
 })
 
 it.each([['5', 500], ['12.5 %', 1250], ['0.25', 25], ['100', 10000], ['101', null], ['-5', null], ['', null], ['5.125', null]])('reads GST rate %s', (text, bps) => expect(parseRate(text)).toBe(bps))
+
+it.each([['12345678901234', '12-3456-7890-1234'], ['12-3456 7890-1234', '12-3456-7890-1234'], ['Asha.K@ABDM', 'asha.k@abdm'], ['1234567890123', null], ['a@gmail.com', null], ['', null]])('reads ABHA %s', (text, abha) => expect(parseAbha(text)).toBe(abha))
+it.each([['', 0], ['20', 2000], ['5%', 505], ['12.5 %', 1263], ['101%', null], ['abc', null]])('reads discount %s', (text, paise) => expect(parseDiscount(text, 10100)).toBe(paise))
