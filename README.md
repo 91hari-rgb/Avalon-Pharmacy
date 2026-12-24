@@ -16,6 +16,7 @@ Billing, purchases, stock, GST and accounts for a retail pharmacy in Kerala.
 | Accounts | What customers owe, what you owe suppliers, payments |
 | Reports | Day book, sales, purchases, profit, GST summary, GSTR-1 details, H1/X register, stock value, slow-moving stock, expiry. All download for Excel |
 | GST rates | Add a rate, or move many medicines to a new one, now or from a set date. Selling prices can follow. Can be undone |
+| Backup | Automatic or by hand, to two or more folders, with history. Export to Excel or CSV |
 | Logins | Owner (everything), pharmacist (no profit, GST returns or settings), cashier (bills and shelf refills) |
 
 ## Install
@@ -78,11 +79,23 @@ Check that the last carbon copy is readable. If it is faint, move the printer's 
 
 ## Back up every day
 
+The owner's **Backup** page does this:
+
+- **Automatic:** choose daily, weekly or monthly, a time, and at least two folders. Use different drives, such as this computer and a pen drive. It runs while the app is open, and catches up at the next start if the app was closed.
+- **By hand:** save to the same folders, or download the file.
+- **Export:** everything as one Excel file, or one list at a time as CSV.
+
+The Today page warns the owner when a backup failed or is overdue. Backups contain patient details, so keep them safe. Nothing is deleted from the folders, so clear out old files yourself.
+
+To put a backup back, or to move to a new computer (install first, up to `npm run db:migrate`), stop the app and run:
+
 ```bash
-npm run backup
+npm run restore -- "D:\PharmacyBackups\pharmacy_24_12_2026_20_00.zip" replace-everything
 ```
 
-This writes a file to `backups/`. Copy it to a pen drive or another computer, because a backup on the same disk is lost with the disk. It contains patient details, so keep it safe. Run `npm run restore` to see how to put one back, and practise that before relying on it.
+Backups from older versions work too. The data from before is kept in a second database. Practise this once before relying on it.
+
+`npm run backup` also still works without the app open. It writes a database file to `backups/`.
 
 ## Moving from other software
 

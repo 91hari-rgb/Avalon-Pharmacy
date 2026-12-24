@@ -10,6 +10,8 @@ import { showMoney, parseMoney } from '@/lib/money'
 import { showDay, today } from '@/lib/dates'
 import { getDb } from '@/lib/db'
 import { UserError } from '@/lib/errors'
+import { checkFolders, runBackup } from '@/lib/backup'
+import { planInput, savePlan, succeeded } from '@/lib/backup-plan'
 import { parseAbha } from '@/lib/abha'
 import { parseRate } from '@/lib/gst'
 import { refillShelf } from '@/lib/shelf'
@@ -118,6 +120,28 @@ export async function importAction(csv: string) {
     if (errors.length) throw new UserError(`Nothing was imported. Fix these first:\n${errors.slice(0, 20).join('\n')}${errors.length > 20 ? `\n…and ${errors.length - 20} more` : ''}`)
     const r = await importOpeningStock(getDb(), ctx, rows)
     return `Imported ${r.batches} batches and added ${r.medicines} new medicines.`
+  })
+}
+
+// ---------- Backups ----------
+
+export async function saveBackupPlanAction(f: FormData) {
+  return as('owner', async () => {
+    const plan = {
+      enabled: f.get('enabled') !== null, frequency: field(f, 'frequency') as 'daily', time: field(f, 'time'), weekday: Number(field(f, 'weekday')), monthDay: Number(field(f, 'monthDay')),
+      folders: f.getAll('folder').map(String),
+    }
+    await checkFolders(planInput.parse(plan).folders)
+    await savePlan(getDb(), plan)
+    return plan.enabled ? 'Saved. All folders were tested and work.' : 'Saved. Automatic backup is off.'
+  })
+}
+export async function backupNowAction() {
+  return as('owner', async (ctx) => {
+    const run = await runBackup(getDb(), 'manual', ctx.userId)
+    revalidatePath('/', 'layout')
+    if (!succeeded(run)) throw new UserError(run.error ?? run.results.map((r) => `${r.folder}: ${r.error ?? 'saved.'}`).join(' '))
+    return `${run.fileName} is saved in ${run.results.length} folders.`
   })
 }
 

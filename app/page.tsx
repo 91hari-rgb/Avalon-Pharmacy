@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { today, showDay, showExpiry } from '@/lib/dates'
+import { backupWarning, getPlan, listRuns } from '@/lib/backup-plan'
 import { getDb } from '@/lib/db'
 import { showMoney } from '@/lib/money'
 import { pageShop, pageUser } from '@/lib/session'
@@ -13,11 +14,13 @@ export default async function Today() {
   await pageShop()
   const now = today()
   const [d, store] = await Promise.all([dashboard(getDb(), now), listStoreRoom(getDb(), now)])
+  const warning = user.role === 'owner' ? backupWarning(...await Promise.all([getPlan(getDb()), listRuns(getDb(), 100).then((all) => all.map((r) => r.run))]), new Date()) : ''
   const refill = store.filter((r) => r.low).length
   const expired = d.expiring.filter((e) => e.batch.expiryDate < now).length
   return (
     <>
       <h1>Today, {showDay(now)}</h1>
+      {warning && <p className="card warn">{warning} <Link href="/backup">Go to Backup</Link></p>}
       <div className="stats">
         <div className="card">Bills<b>{d.bills}</b></div>
         <div className="card">Sales, less returns<b>{showMoney(d.total)}</b></div>

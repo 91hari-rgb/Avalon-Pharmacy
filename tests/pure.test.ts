@@ -1,3 +1,4 @@
+import { backupWarning, lastDue, type Plan, type Run } from '@/lib/backup-plan'
 import { describe, expect, it } from 'vitest'
 import { billPages, debitNotePages, PAGE_LINES, wrap, type BillText } from '@/lib/bill-text'
 import { financialYear, isDay, parseExpiry, today } from '@/lib/dates'
@@ -174,3 +175,24 @@ it.each([['5', 500], ['12.5 %', 1250], ['0.25', 25], ['100', 10000], ['101', nul
 
 it.each([['12345678901234', '12-3456-7890-1234'], ['12-3456 7890-1234', '12-3456-7890-1234'], ['Asha.K@ABDM', 'asha.k@abdm'], ['1234567890123', null], ['a@gmail.com', null], ['', null]])('reads ABHA %s', (text, abha) => expect(parseAbha(text)).toBe(abha))
 it.each([['', 0], ['20', 2000], ['5%', 505], ['12.5 %', 1263], ['101%', null], ['abc', null]])('reads discount %s', (text, paise) => expect(parseDiscount(text, 10100)).toBe(paise))
+
+describe('backup plan', () => {
+  const plan = { frequency: 'daily', time: '20:00', weekday: 6, monthDay: 31 } as Plan
+  it.each([
+    ['daily', '2026-12-24T19:59', '2026-12-23T20:00'], ['daily', '2026-12-24T20:00', '2026-12-24T20:00'],
+    ['weekly', '2026-12-24T21:00', '2026-12-19T20:00'], ['weekly', '2026-12-26T20:01', '2026-12-26T20:00'],
+    ['monthly', '2027-03-01T08:00', '2027-02-28T20:00'], ['monthly', '2026-12-24T08:00', '2026-11-30T20:00'],
+  ])('%s at %s was last due %s', (frequency, now, due) => {
+    expect(lastDue({ ...plan, frequency: frequency as 'daily' }, new Date(`${now}+05:30`))).toEqual(new Date(`${due}+05:30`))
+  })
+  it('warns when a backup is missing, failed or old', () => {
+    const now = new Date('2026-12-24T12:00Z')
+    const run = (days: number, o = {}) => ({ fileName: 'a.zip', results: [], error: null, createdAt: new Date(now.getTime() - days * 86_400_000), ...o }) as unknown as Run
+    expect(backupWarning(null, [], now)).toContain('No backup')
+    expect(backupWarning(null, [run(0, { fileName: 'a.xlsx' })], now)).toContain('No backup')
+    expect(backupWarning(null, [run(0, { results: [{ folder: 'a', error: 'x' }] }), run(1)], now)).toContain('did not finish')
+    expect(backupWarning(null, [run(1)], now)).toBe('')
+    expect(backupWarning(null, [run(3)], now)).toContain('3 days ago')
+    expect(backupWarning({ ...plan, enabled: true, frequency: 'weekly' }, [run(7)], now)).toBe('')
+  })
+})

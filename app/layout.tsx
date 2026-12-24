@@ -14,7 +14,7 @@ export default async function Layout({ children }: { children: React.ReactNode }
     ...(allowed(user, 'pharmacist') ? [['/', 'Today']] : []),
     ['/pos', 'New bill'], ['/sales', 'Bills'], ['/shelf', 'Refill shelf'],
     ...(allowed(user, 'pharmacist') ? [['/orders', 'Orders'], ['/purchases', 'Purchases'], ['/stock', 'Stock'], ['/returns', 'Returns'], ['/medicines', 'Medicines'], ['/gst', 'GST rates'], ['/accounts', 'Accounts'], ['/reports', 'Reports']] : []),
-    ...(allowed(user, 'owner') ? [['/settings', 'Settings']] : []),
+    ...(allowed(user, 'owner') ? [['/backup', 'Backup'], ['/settings', 'Settings']] : []),
   ] as [string, string][]
   return (
     <html lang="en-IN">

@@ -337,7 +337,6 @@ export const payments = pgTable('payments', {
   check('payments_method_real', sql`${t.method} <> 'credit'`),
 ])
 
-/** Append-only history. For any batch, these add up to batches.quantity. */
 /** Every change to `batches.storeRoom`, so the changes for a batch always add up to it. */
 export const storeMoves = pgTable('store_moves', {
   id: id(),
@@ -352,6 +351,7 @@ export const storeMoves = pgTable('store_moves', {
   createdAt: createdAt(),
 }, (t) => [index('store_moves_batch').on(t.batchId), check('store_moves_valid', sql`${t.change} <> 0 and ${t.left} >= 0`)])
 
+/** Append-only history. For any batch, these add up to batches.quantity. */
 export const stockMovements = pgTable('stock_movements', {
   id: id(),
   batchId: integer('batch_id').notNull().references(() => batches.id),
@@ -370,4 +370,32 @@ export const stockMovements = pgTable('stock_movements', {
 export const counters = pgTable('counters', {
   name: text('name').primaryKey(),
   value: integer('value').notNull(),
+})
+
+/** When to back up by itself, and where to. At most one row, id 1. */
+export const backupPlan = pgTable('backup_plan', {
+  id: integer('id').primaryKey().default(1),
+  enabled: boolean('enabled').notNull(),
+  frequency: text('frequency', { enum: ['daily', 'weekly', 'monthly'] }).notNull(),
+  /** 20:00, in India's time. */
+  time: text('time').notNull(),
+  /** 0 is Sunday. */
+  weekday: integer('weekday').notNull(),
+  monthDay: integer('month_day').notNull(),
+  folders: text('folders').array().notNull(),
+  savedAt: timestamp('saved_at', { withTimezone: true }).notNull(),
+}, (t) => [check('backup_plan_one_row', sql`${t.id} = 1`), check('backup_plan_folders', sql`cardinality(${t.folders}) >= 2`)])
+
+export const backupRuns = pgTable('backup_runs', {
+  id: id(),
+  trigger: text('trigger', { enum: ['auto', 'manual', 'download'] }).notNull(),
+  fileName: text('file_name').notNull(),
+  size: integer('size').notNull(),
+  /** One for each folder, with what went wrong if it did. */
+  results: jsonb('results').$type<{ folder: string; error: string | null }[]>().notNull(),
+  /** Set when no file could be made at all. */
+  error: text('error'),
+  /** Empty when it ran by itself. */
+  createdBy: integer('created_by').references(() => users.id),
+  createdAt: createdAt(),
 })

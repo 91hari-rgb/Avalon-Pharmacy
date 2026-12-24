@@ -32,10 +32,16 @@ export function displayRows(t: Table, forFile = false) {
   return { rows: t.rows.map((r) => show(r, false)), total: t.total && show(t.total, true) }
 }
 
+const quote = (s: string) => `"${s.replace(/"/g, '""')}"`
+// A leading = + - @ in a name would run as a formula in Excel.
+const safe = (s: string, kind: Kind) => quote(kind === 'text' && /^[=+\-@\t\r]/.test(s) ? `'${s}` : s)
+
+/** One table with its headings on the first line, as other software expects. */
+export function csvRows(t: Table) {
+  return `\uFEFF${[t.columns.map(([label]) => quote(label)), ...t.rows.map((r) => r.map((v, i) => safe(showCell(v, t.columns[i][1], true), t.columns[i][1])))].map((r) => r.join(',')).join('\r\n')}\r\n`
+}
+
 export function toCsv(tables: Table[]) {
-  const quote = (s: string) => `"${s.replace(/"/g, '""')}"`
-  // A leading = + - @ in a name would run as a formula in Excel.
-  const safe = (s: string, kind: Kind) => quote(kind === 'text' && /^[=+\-@\t\r]/.test(s) ? `'${s}` : s)
   const lines = tables.flatMap((t) => {
     const { rows, total } = displayRows(t, true)
     return [
@@ -61,7 +67,7 @@ function withTotal(t: Table): Table {
 }
 
 /** Runs a query and picks columns in order. Whole-number sums arrive as text, so convert them. */
-async function table(db: Db, title: string, columns: [string, Kind][], query: SQL): Promise<Table> {
+export async function table(db: Pick<Db, 'execute'>, title: string, columns: [string, Kind][], query: SQL): Promise<Table> {
   const { rows } = await db.execute<Record<string, Cell>>(query)
   return {
     title, columns,

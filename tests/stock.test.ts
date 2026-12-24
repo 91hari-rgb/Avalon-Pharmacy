@@ -1,8 +1,15 @@
 // Runs against a real Postgres, because locking and rollback are what is being tested.
 import { randomUUID } from 'node:crypto'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { sql } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
+import { autoBackup, checkFolders, makeBackup, runBackup, sha256, TABLES } from '@/lib/backup'
+import { savePlan, succeeded } from '@/lib/backup-plan'
+import { restoreZip } from '../scripts/restore-zip'
 import { addSupplier, customerByPhone, customerDues, patientByAbha, recordPayment, saveShop, supplierDues } from '@/lib/accounts'
 import { addUser, setActive, setPassword, signIn, userForToken } from '@/lib/auth'
 import { connect } from '@/lib/db'
@@ -30,7 +37,7 @@ const setShop = (o = {}) => saveShop(db, { name: 'Shop', address: 'Kozhikode', g
 
 beforeAll(() => migrate(db, { migrationsFolder: 'drizzle' }))
 beforeEach(async () => {
-  await db.execute(sql`truncate store_moves, gst_changes, held_bills, purchase_orders, purchase_order_items, users, shop, medicines, suppliers, customers, purchases, batches, sales, sale_items, sale_returns, sale_return_items,
+  await db.execute(sql`truncate backup_plan, backup_runs, store_moves, gst_changes, held_bills, purchase_orders, purchase_order_items, users, shop, medicines, suppliers, customers, purchases, batches, sales, sale_items, sale_returns, sale_return_items,
     purchase_returns, purchase_return_items, payments, stock_movements, counters restart identity cascade`)
   await db.execute(sql`insert into users (username, name, password_hash, role) values ('t', 'Tester', '00:00', 'owner')`)
   await setShop()
@@ -538,5 +545,107 @@ describe('store room to shelf', () => {
     ])
     expect((await listStoreRoom(db, NOW)).map((r) => [r.batch.batchNo, r.shelf, r.low, r.suggested])).toEqual([['SOON', 10, true, 10], ['LATE', 10, false, 10], ['B1', 10, false, 10]])
     expect((await listStoreRoom(db, '2029-09-01', 'a')).map((r) => r.batch.batchNo)).toEqual(['LATE'])
+  })
+})
+
+describe('backup and export', () => {
+  const at = (text: string) => new Date(`${text}+05:30`)
+  const target = url.replace(/[^/]+_test$/, 'avalon_restored_test')
+  let dir = ''
+  beforeEach(() => { dir = mkdtempSync(path.join(tmpdir(), 'avalon-test-')) })
+  afterEach(async () => {
+    rmSync(dir, { recursive: true, force: true })
+    const { rows } = await db.execute<{ d: string }>(sql`select datname as d from pg_database where datname like 'avalon_restored_test%'`)
+    for (const { d } of rows) await db.execute(sql`drop database ${sql.identifier(d)}`)
+  })
+  const plan = (o = {}) => savePlan(db, { enabled: true, frequency: 'daily', time: '20:00', weekday: 6, monthDay: 1, folders: [path.join(dir, 'one'), path.join(dir, 'two')], ...o })
+  const trade = async () => {
+    const m = await medicine({ name: '=Odd, "name"\nകേരളം', barcode: '8901234567894' })
+    await receive([{ medicineId: m.id, packs: 5, storePacks: 2 }])
+    const sale = await sell([{ medicineId: m.id, quantity: 10 }], 2100, { customerName: 'Asha', customerPhone: '9000000001', customerAbha: '12345678901234' })
+    await returnSale(db, ctx, { saleId: sale.id, refundMethod: 'cash', resellable: true, reason: 'Not needed any more', items: [{ saleItemId: 1, quantity: 1 }] })
+    await returnToSupplier(db, ctx, { supplierId: 1, reason: 'Expired', items: [{ batchId: 1, quantity: 2 }] })
+    await recordPayment(db, ctx, { party: 'supplier', partyId: 1, amount: 500, method: 'upi', paidOn: NOW })
+    await createOrder(db, ctx, { supplierId: 1, items: [{ medicineId: m.id, packs: 3 }] })
+    await holdBill(db, ctx, { id: randomUUID(), discount: '', paymentMethod: 'cash', people: { customerPhone: '', customerName: '', customerAddress: '', customerGstin: '', doctorName: '', doctorAddress: '' }, lines: [{ medicineId: m.id, quantity: '1' }] })
+    await changeRate(db, ctx, { fromBps: 500, toBps: 1200, hsn: '', name: '', except: [], adjustPrices: true, startsOn: NOW, note: '' })
+  }
+  const contents = async (d: typeof db) => Object.fromEntries(await Promise.all(TABLES.filter((t) => t !== 'backup_runs').map(async (t) => [t, (await d.execute(sql`select row_to_json(t)::text as j from ${sql.identifier(t)} t order by 1`)).rows])))
+
+  it('covers every table, so a new one cannot be forgotten', async () => {
+    const { rows } = await db.execute<{ t: string }>(sql`select table_name as t from information_schema.tables where table_schema = 'public'`)
+    expect(rows.map((r) => r.t).filter((t) => t !== 'sessions').sort()).toEqual([...TABLES].sort())
+  })
+  it('saves the same file to both folders, and restores to exactly the same data', { timeout: 30_000 }, async () => {
+    await trade()
+    await plan()
+    const run = await runBackup(db, 'manual', 1, at('2029-06-15T20:05'))
+    expect(run).toMatchObject({ fileName: 'pharmacy_15_06_2029_20_05.zip', error: null })
+    expect(succeeded(run)).toBe(true)
+    const [one, two] = ['one', 'two'].map((f) => readFileSync(path.join(dir, f, run.fileName)))
+    expect(one.equals(two)).toBe(true)
+    expect(readdirSync(path.join(dir, 'one'))).toEqual([run.fileName])
+    expect(await restoreZip(one, target)).toBeNull()
+    const copy = connect(target)
+    try {
+      const [a, b] = [await contents(db), await contents(copy.db)]
+      for (const t of TABLES.filter((x) => x !== 'backup_runs')) expect(a[t].length, `${t} has test rows`).toBeGreaterThan(0)
+      expect(b).toEqual(a)
+      // Numbering carries on after the restored rows.
+      const m = await saveMedicine(copy.db, { name: 'New', hsn: '3004', unitsPerPack: 1, reorderLevel: 0, taxBps: 500, schedule: 'none' })
+      expect(m.id).toBe(2)
+      await expect(restoreZip(one, target)).rejects.toThrow('still running')
+    } finally { await copy.pool.end() }
+    expect(await restoreZip(one, target)).toMatch(/^avalon_restored_test_before_/)
+  })
+  it('restores a backup from an older version, and refuses damaged or newer ones', { timeout: 30_000 }, async () => {
+    await trade()
+    const files = unzipSync(await makeBackup(db))
+    const about = JSON.parse(strFromU8(files['full-copy/about.json']))
+    const drop: Record<string, string[]> = { customers: ['abha'], sales: ['customer_abha'], medicines: ['shelf_level'] }
+    for (const [t, columns] of Object.entries(drop)) {
+      const lines = strFromU8(files[`full-copy/${t}.jsonl`]).split('\n').map((l) => JSON.stringify(JSON.parse(l), (k, v) => (columns.includes(k) ? undefined : v)))
+      files[`full-copy/${t}.jsonl`] = strToU8(lines.join('\n'))
+    }
+    const journal = JSON.parse(readFileSync('drizzle/meta/_journal.json', 'utf8'))
+    const older = { ...about, version: String(journal.entries[5].when), tables: about.tables.filter((t: { name: string }) => !['store_moves', 'backup_plan', 'backup_runs'].includes(t.name)).map((t: { name: string }) => ({ ...t, sha256: sha256(files[`full-copy/${t.name}.jsonl`]) })) }
+    const pack = (a: object) => zipSync({ ...files, 'full-copy/about.json': strToU8(JSON.stringify(a)) })
+    await restoreZip(pack(older), target)
+    const copy = connect(target)
+    // The later change that starts store room tracking ran on the restored rows.
+    try { expect((await copy.db.select().from(storeMoves)).map((v) => [v.why, v.change])).toEqual([['opening', 20]]) } finally { await copy.pool.end() }
+    await expect(restoreZip(pack({ ...older, version: '1' }), target)).rejects.toThrow('newer version')
+    await expect(restoreZip(pack(about), target)).rejects.toThrow('damaged')
+    await expect(restoreZip(strToU8('no'), target)).rejects.toThrow('not a backup')
+  })
+  it('says which folder failed and still saves to the other', async () => {
+    writeFileSync(path.join(dir, 'file'), '')
+    await plan({ folders: [path.join(dir, 'one'), path.join(dir, 'file', 'x')] })
+    const run = await runBackup(db, 'manual', 1)
+    expect(run.results.map((r) => !!r.error)).toEqual([false, true])
+    expect(existsSync(path.join(dir, 'one', run.fileName))).toBe(true)
+    await expect(checkFolders([path.join(dir, 'one'), path.join(dir, 'file')])).rejects.toThrow('not a folder')
+    await expect(checkFolders(['relative', dir])).rejects.toThrow('full path')
+    await expect(checkFolders(['/proc/no-such-drive/x', dir])).rejects.toThrow('plugged in')
+    symlinkSync(path.join(dir, 'one'), path.join(dir, 'link'))
+    await expect(checkFolders([path.join(dir, 'one'), path.join(dir, 'link')])).rejects.toThrow('same folder')
+    await expect(plan({ folders: ['D:\\B', '"d:\\b\\"'] })).rejects.toThrow('must be different')
+    await expect(plan({ folders: ['D:\\B', ' '] })).rejects.toThrow('at least two')
+  })
+  it('runs by itself once when due, catches up later, and retries a failure', async () => {
+    await plan()
+    await db.execute(sql`update backup_plan set saved_at = '2029-06-15T12:00+05:30'`)
+    expect(await autoBackup(db, at('2029-06-15T19:59'))).toBeNull()
+    expect(await autoBackup(db, at('2029-06-15T20:00'))).toMatchObject({ trigger: 'auto', createdBy: null })
+    expect(await autoBackup(db, at('2029-06-15T20:01'))).toBeNull()
+    expect(await autoBackup(db, at('2029-06-17T09:00'))).not.toBeNull() // Closed all of the 16th
+    expect(await autoBackup(db, at('2029-06-17T09:01'))).toBeNull()
+    writeFileSync(path.join(dir, 'file'), '')
+    await db.execute(sql`update backup_plan set folders = ${sql`array[${path.join(dir, 'one')}, ${path.join(dir, 'file')}]`}`)
+    expect(succeeded((await autoBackup(db, at('2029-06-17T20:00')))!)).toBe(false)
+    expect(await autoBackup(db, at('2029-06-17T20:29'))).toBeNull()
+    expect(await autoBackup(db, at('2029-06-17T20:30'))).not.toBeNull()
+    await db.execute(sql`update backup_plan set enabled = false`)
+    expect(await autoBackup(db, at('2029-06-20T20:00'))).toBeNull()
   })
 })
