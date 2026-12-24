@@ -2,8 +2,8 @@
 
 import { useState, useTransition } from 'react'
 import { Message } from '@/components/action-form'
+import { GstBoxes } from '@/components/gst-boxes'
 import { parseExpiry } from '@/lib/dates'
-import { showRate } from '@/lib/gst'
 import { parseMoney, showMoney } from '@/lib/money'
 import { isInterState, pricePurchaseLine } from '@/lib/purchase-math'
 import { receivePurchaseAction } from '../actions'
@@ -101,7 +101,8 @@ export function PurchaseForm({ medicines, suppliers, shopGstin, today, racks, ra
           {input(l, 'freePacks', 'Free packs', { type: 'number', min: 0 })}
           {input(l, 'rate', 'Rate/pack (₹)', { required: true, inputMode: 'decimal' })}
           {input(l, 'discount', 'Discount %', { type: 'number', min: 0, max: 100, step: 0.01 })}
-          <label>GST<select value={l.taxBps} onChange={(e) => set(l.key, { taxBps: e.target.value })}>{rates.map((r) => <option key={r} value={r}>{showRate(r)}</option>)}</select></label>
+          {/* Starts again from the medicine's own rate when one is picked, and changes to IGST for a supplier in another state. */}
+          <GstBoxes key={`${medicines.find((m) => m.name === l.medicine)?.id}|${interState}`} value={Number(l.taxBps)} rates={rates} igst={interState} onChange={(v) => v !== null && set(l.key, { taxBps: String(v) })} />
           {input(l, 'mrp', 'MRP/pack (₹)', { required: true, inputMode: 'decimal' })}
           {input(l, 'price', 'Sell at (₹)', { inputMode: 'decimal', placeholder: 'MRP' })}
           {input(l, 'rack', 'Rack or row', { list: 'racks', placeholder: 'A1' })}

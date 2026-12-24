@@ -1,7 +1,7 @@
 import { saveMedicineAction } from '@/app/actions'
 import type { medicines } from '@/lib/db/schema'
-import { showRate, showSplit } from '@/lib/gst'
 import { ActionForm } from './action-form'
+import { GstBoxes } from './gst-boxes'
 
 export function MedicineForm({ medicine: m, rates }: { rates: number[]; medicine?: typeof medicines.$inferSelect }) {
   return (
@@ -11,7 +11,7 @@ export function MedicineForm({ medicine: m, rates }: { rates: number[]; medicine
       <label>Generic name<input name="genericName" defaultValue={m?.genericName ?? ''} /></label>
       <label>Manufacturer<input name="manufacturer" defaultValue={m?.manufacturer ?? ''} /></label>
       <label>HSN<input name="hsn" className="short" defaultValue={m?.hsn ?? '3004'} required /></label>
-      <label>GST<select name="taxBps" defaultValue={m?.taxBps ?? 500}>{rates.map((r) => <option key={r} value={r}>{showRate(r)}{r > 0 && ` (${showSplit(r)})`}</option>)}</select></label>
+      <GstBoxes name="taxBps" value={m?.taxBps ?? 500} rates={rates} />
       <label>Schedule<select name="schedule" defaultValue={m?.schedule ?? 'none'}><option value="none">None</option><option>H</option><option>H1</option><option>X</option></select></label>
       <label>Units per pack<input name="unitsPerPack" type="number" min="1" defaultValue={m?.unitsPerPack ?? 10} required /></label>
       <label>Reorder level (units)<input name="reorderLevel" type="number" min="0" defaultValue={m?.reorderLevel ?? 0} required /></label>

@@ -27,6 +27,9 @@ th { text-align: left; font-size: 13px; color: var(--muted); font-weight: 600; v
 th, td { padding: 7px 14px 7px 0; border-bottom: 1px solid var(--line); }
 tfoot td { font-weight: 700; border-bottom: 0; }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gst { display: grid; max-width: 300px; font-size: 13px; }
+.gst .row { flex-wrap: nowrap; }
+.gst .row > .muted { padding-bottom: 10px; white-space: nowrap; }
 label { display: grid; gap: 3px; font-size: 13px; color: var(--muted); }
 input, select, textarea { font: inherit; font-size: 15px; color: var(--ink); padding: 7px 9px; border: 1px solid #8ba199; border-radius: 6px; background: #fff; min-width: 0; }
 input.short, input[type='number'] { width: 96px; }

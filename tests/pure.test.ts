@@ -2,7 +2,7 @@ import { backupWarning, lastDue, type Plan, type Run } from '@/lib/backup-plan'
 import { describe, expect, it } from 'vitest'
 import { billPages, debitNotePages, PAGE_LINES, wrap, type BillText } from '@/lib/bill-text'
 import { financialYear, isDay, parseExpiry, today } from '@/lib/dates'
-import { isGstin, parseRate, taxInside, taxOnTop } from '@/lib/gst'
+import { isGstin, parseHalfRate, parseRate, showHalf, taxInside, taxOnTop } from '@/lib/gst'
 import { parseImport } from '@/lib/import'
 import { parseMoney } from '@/lib/money'
 import { displayRows, toCsv } from '@/lib/reports'
@@ -195,4 +195,9 @@ describe('backup plan', () => {
     expect(backupWarning(null, [run(3)], now)).toContain('3 days ago')
     expect(backupWarning({ ...plan, enabled: true, frequency: 'weekly' }, [run(7)], now)).toBe('')
   })
+})
+
+it.each([['2.5', 500], ['0', 0], ['0.125', 25], ['6.25%', 1250], ['50', 10000], ['50.5', null], ['2.501', null], ['', null], ['x', null]])('reads half a GST rate %s', (text, bps) => {
+  expect(parseHalfRate(text)).toBe(bps)
+  if (bps !== null) expect(parseHalfRate(showHalf(bps))).toBe(bps)
 })

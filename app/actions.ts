@@ -13,7 +13,6 @@ import { UserError } from '@/lib/errors'
 import { checkFolders, runBackup } from '@/lib/backup'
 import { planInput, savePlan, succeeded } from '@/lib/backup-plan'
 import { parseAbha } from '@/lib/abha'
-import { parseRate } from '@/lib/gst'
 import { refillShelf } from '@/lib/shelf'
 import { addRate, applyDueRates, cancelRateChange, changeRate, removeRate, undoRateChange, type rateChangeInput } from '@/lib/gst-changes'
 import { discardBill, holdBill, openHeldBill, type heldInput } from '@/lib/held'
@@ -162,9 +161,8 @@ export async function undoRateChangeAction(f: FormData) {
 }
 export async function addRateAction(f: FormData) {
   return as('pharmacist', async () => {
-    const bps = parseRate(field(f, 'percent'))
-    if (bps === null) throw new UserError('Enter the rate as a number, such as 5 or 12.5.')
-    await addRate(getDb(), bps)
+    if (!field(f, 'taxBps')) throw new UserError('Enter the CGST and SGST.')
+    await addRate(getDb(), Number(field(f, 'taxBps')))
     return 'Added.'
   })
 }

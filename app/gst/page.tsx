@@ -1,7 +1,8 @@
 import { ActionForm } from '@/components/action-form'
+import { GstBoxes } from '@/components/gst-boxes'
 import { showDay, today } from '@/lib/dates'
 import { getDb } from '@/lib/db'
-import { showRate } from '@/lib/gst'
+import { showRate, showSplit } from '@/lib/gst'
 import { listRateChanges, medicinesAtRate } from '@/lib/gst-changes'
 import { pageShop, pageUser } from '@/lib/session'
 import { addRateAction, cancelRateChangeAction, removeRateAction, undoRateChangeAction } from '../actions'
@@ -24,7 +25,7 @@ export default async function GstRates({ searchParams }: { searchParams: Promise
       <section className="card">
         <h2>1. Find the medicines</h2>
         <form className="row">
-          <label>GST now<select name="from" defaultValue={from ?? ''} required><option value="">Choose</option>{shop.gstRates.map((r) => <option key={r} value={r}>{showRate(r)}</option>)}</select></label>
+          <label>GST now<select name="from" defaultValue={from ?? ''} required><option value="">Choose</option>{shop.gstRates.map((r) => <option key={r} value={r}>{showRate(r)}{r > 0 && ` (${showSplit(r)})`}</option>)}</select></label>
           <label>HSN starts with (optional)<input name="hsn" className="short" inputMode="numeric" defaultValue={hsn} /></label>
           <label>Name or maker (optional)<input name="name" defaultValue={name} /></label>
           <button>Find</button>
@@ -62,7 +63,7 @@ export default async function GstRates({ searchParams }: { searchParams: Promise
         <div className="row">{shop.gstRates.map((r) => (
           <ActionForm key={r} action={removeRateAction} button={`Remove ${showRate(r)}`} plain keep><input type="hidden" name="bps" value={r} /></ActionForm>
         ))}</div>
-        <ActionForm action={addRateAction} button="Add rate"><label>New rate (%)<input name="percent" className="short" inputMode="decimal" required /></label></ActionForm>
+        <ActionForm action={addRateAction} button="Add rate"><GstBoxes name="taxBps" value={null} rates={[]} any /></ActionForm>
       </section>
     </>
   )

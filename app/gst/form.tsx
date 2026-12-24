@@ -2,8 +2,9 @@
 
 import { useState, useTransition } from 'react'
 import { Message } from '@/components/action-form'
+import { GstBoxes } from '@/components/gst-boxes'
 import { showDay } from '@/lib/dates'
-import { parseRate, showRate } from '@/lib/gst'
+import { showRate, showSplit } from '@/lib/gst'
 import { changeRateAction } from '../actions'
 
 export function ChangeForm({ from, hsn, name, medicines, rates, today, charges }: {
@@ -13,13 +14,12 @@ export function ChangeForm({ from, hsn, name, medicines, rates, today, charges }
   charges: boolean
 }) {
   const [off, setOff] = useState<ReadonlySet<number>>(new Set())
-  const [to, setTo] = useState('')
+  const [toBps, setTo] = useState<number | null>(null)
   const [startsOn, setStartsOn] = useState(today)
   const [prices, setPrices] = useState(charges ? '' : 'keep')
   const [note, setNote] = useState('')
   const [message, setMessage] = useState<{ ok: boolean; text: string }>()
   const [pending, start] = useTransition()
-  const toBps = parseRate(to)
   const count = medicines.length - off.size
   const example = toBps === null ? null : Math.round((100 * (10_000 + toBps)) / (10_000 + from) * 100) / 100
 
@@ -28,7 +28,7 @@ export function ChangeForm({ from, hsn, name, medicines, rates, today, charges }
     return (
       <section className="card">
         <Message value={message} />
-        <button className="plain" onClick={() => { setMessage(undefined); setTo(''); setOff(new Set()) }}>Make another change</button>
+        <button className="plain" onClick={() => { setMessage(undefined); setTo(null); setOff(new Set()) }}>Make another change</button>
       </section>
     )
   }
@@ -38,17 +38,16 @@ export function ChangeForm({ from, hsn, name, medicines, rates, today, charges }
       <h2>2. Set the new rate</h2>
       <form onSubmit={(e) => {
         e.preventDefault()
-        if (toBps === null) return setMessage({ ok: false, text: 'Enter the new rate as a number, such as 5 or 12.5.' })
+        if (toBps === null) return setMessage({ ok: false, text: 'Enter the new CGST and SGST.' })
         const when = startsOn === today ? 'now' : `from ${showDay(startsOn)}`
-        if (!confirm(`Change GST from ${showRate(from)} to ${showRate(toBps)} for ${count} medicine${count === 1 ? '' : 's'}, ${when}?`)) return
+        if (!confirm(`Change GST from ${showRate(from)} to ${showRate(toBps)} (${showSplit(toBps)}) for ${count} medicine${count === 1 ? '' : 's'}, ${when}?`)) return
         start(async () => {
           const r = await changeRateAction({ fromBps: from, toBps, hsn, name, except: [...off], adjustPrices: prices === 'change', startsOn, note })
           setMessage(r.ok ? { ok: true, text: r.data } : { ok: false, text: r.message })
         })
       }}>
         <div className="row">
-          <label>New GST rate (%)<input className="short" list="gst-rates" inputMode="decimal" required value={to} onChange={(e) => setTo(e.target.value)} /></label>
-          <datalist id="gst-rates">{rates.filter((r) => r !== from).map((r) => <option key={r} value={r / 100} />)}</datalist>
+          <GstBoxes value={null} onChange={setTo} rates={rates.filter((r) => r !== from)} any />
           <label>Starts on<input type="date" required min={today} value={startsOn} onChange={(e) => setStartsOn(e.target.value)} /></label>
           {charges && (
             <label>Selling prices of stock in hand

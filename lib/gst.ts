@@ -9,6 +9,16 @@ export function parseRate(text: string) {
   const bps = Math.round(Number(t) * 100)
   return bps <= 10_000 ? bps : null
 }
+/** One half of a rate, as typed in a CGST or SGST box: "2.5" -> 500, the whole rate. Returns null if it is not a rate. */
+export function parseHalfRate(text: string) {
+  const t = text.trim().replace(/\s*%$/, '')
+  if (!/^\d{1,2}(\.\d{1,3})?$/.test(t)) return null
+  const thousandths = Math.round(Number(t) * 1000)
+  // Half of the smallest step, 0.01%, is 0.005%.
+  return thousandths % 5 === 0 && thousandths <= 50_000 ? thousandths / 5 : null
+}
+/** What to put in each box for a whole rate: 500 -> "2.5". */
+export const showHalf = (bps: number) => String(bps / 200)
 export const showRate = (bps: number) => `${bps / 100}%`
 
 /** Tax inside a price that already includes it (MRP pricing). CGST and SGST are always equal. */
